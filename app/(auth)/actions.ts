@@ -44,7 +44,7 @@ export async function register(_: ActionState, fd: FormData): Promise<ActionStat
     if (error.code === "signup_disabled") return { message: "إنشاء الحسابات الجديدة متوقف حاليًا.", values };
     if (error.status === 429) return { message: "محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.", values };
     // لو البريد مسجّل نتصرف كأنه جديد (Supabase يرسل له تنبيهًا) حتى لا نكشف الحسابات
-    if (error.code !== "user_already_exists") return { message: "تعذّر إنشاء الحساب. حاول مرة أخرى.", values };
+        if (error.code !== "user_already_exists") return { message: `تعذّر إنشاء الحساب (${error.code ?? error.status}): ${error.message}`, values };
   }
   redirect(`/verify?email=${encodeURIComponent(parsed.data.email)}`);
 }
