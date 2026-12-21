@@ -1,52 +1,72 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowRight, FileText, Phone } from "lucide-react";
+import type { Metadata } from "next";
+import { ArrowRight, Banknote, FileText, HandCoins, ListChecks, Phone, PiggyBank, ReceiptText, Wallet } from "lucide-react";
 import { getData } from "@/lib/data";
-import { formOpts, dueOpts } from "@/lib/view";
 import { PKG_PREFIX } from "@/lib/balance";
 import { METHOD_LABELS } from "@/lib/constants";
+import { dueItems } from "@/lib/filters";
 import { fmtDate, fmtNum, money } from "@/lib/format";
-import { AddButton } from "@/components/add-buttons";
+import { count } from "@/lib/plural";
+import { dueSubscriptions } from "@/lib/recurring";
+import { duesText } from "@/lib/whatsapp";
+import { AddButton, EditButton } from "@/components/add-buttons";
 import { ClientActions } from "@/components/client-actions";
-import { PayRemaining } from "@/components/pay-remaining";
+import { Amount } from "@/components/count-up";
+import { DeleteButton } from "@/components/delete-button";
+import { PayButton } from "@/components/pay-button";
+import { PackageToggle } from "@/components/package-toggle";
+import { SubscriptionsBanner } from "@/components/recurring";
 import { TaskRow } from "@/components/task-row";
-import { Avatar, Badge, Empty, Progress, Section, StatCard } from "@/components/ui";
+import { Avatar, Badge, Empty, Progress, Section, StatCard, Stats } from "@/components/ui";
 
-export default async function ClientPage({ params }: { params: Promise<{ id: string }> }) {
+type P = { params: Promise<{ id: string }> };
+
+export async function generateMetadata({ params }: P): Promise<Metadata> {
+  const { id } = await params;
+  return { title: (await getData()).clientMap.get(id)?.name ?? "العميل" };
+}
+
+const SHOWN = 15;
+
+export default async function ClientPage({ params }: P) {
   const { id } = await params;
   const d = await getData();
   const c = d.clientMap.get(id);
   if (!c) notFound();
   const l = d.ledgers.get(id)!;
-  const opts = formOpts(d);
-  const tasks = d.tasks.filter((t) => t.client_id === id);
+  // المفتوح أولًا بالأقرب موعدًا، ثم أحدث ما سُلّم
+  const tasks = d.tasks
+    .filter((t) => t.client_id === id)
+    .sort((a, b) => Number(a.status === "done") - Number(b.status === "done") || (a.status === "done" ? (b.completed_at ?? "").localeCompare(a.completed_at ?? "") : (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999")));
+  const openN = tasks.filter((t) => t.status !== "done").length;
   const pkgs = d.packages.filter((k) => k.client_id === id);
   const pays = d.payments.filter((p) => p.client_id === id);
+  const titles = new Map([...tasks.map((t) => [t.id, t.title] as const), ...pkgs.map((k) => [k.id, `باقة: ${k.name}`] as const)]);
   const pkgName = new Map(pkgs.map((k) => [k.id, k.name]));
   const paidPct = l.total ? (Math.min(l.paid, l.total) / l.total) * 100 : 0;
-  const waText =
-    l.remaining > 0
-      ? `مرحبًا ${c.name}،\nنذكّركم بأن المبلغ المتبقي لدينا هو ${fmtNum(l.remaining)} جنيه.\nيمكنكم التحويل عبر فودافون كاش أو إنستاباي. شكرًا لتعاملكم معنا.`
-      : null;
+  const dues = dueItems(d, new Set([id]));
+  const waText = l.remaining > 0 ? duesText(c.name, dues, l.remaining, d.profile?.business_name) : null;
+  const subs = dueSubscriptions([c], pkgs, d.today).map((x) => ({ id: x.id, name: x.name, fee: x.monthly_fee ?? 0 }));
 
   return (
     <>
-      <Link href="/clients" className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-ink-2 hover:text-b-700">
-        <ArrowRight className="size-4" /> العملاء
+      <Link href="/clients" className="mb-3 inline-flex h-9 items-center gap-1 text-sm font-semibold text-ink-2 hover:text-b-700">
+        <ArrowRight className="size-4" aria-hidden /> العملاء
       </Link>
-      <div className="card mb-6 flex flex-wrap items-center gap-4 p-5">
+      <div className="card mb-3 flex flex-wrap items-center gap-4 p-4 md:mb-4 md:p-5">
         <Avatar name={c.name} className="size-14 text-xl" />
-        <div className="min-w-0 flex-1">
-          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
-            {c.name}
+        <div className="min-w-0 flex-1 basis-56">
+          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold md:text-2xl">
+            <span className="min-w-0 break-words">{c.name}</span>
             {c.archived && <Badge className="bg-surface-2 text-ink-2">مؤرشف</Badge>}
           </h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 text-sm text-ink-2">
             {c.field && <span>{c.field}</span>}
-            <span>{c.billing_type === "monthly" ? `اشتراك شهري ${fmtNum(c.monthly_fee ?? 0)} ج.م` : "بالقطعة"}</span>
+            <span>{c.billing_type === "monthly" ? `اشتراك شهري ${money(c.monthly_fee ?? 0)}` : "بالقطعة"}</span>
             {c.phone && (
-              <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1 hover:text-b-700" dir="ltr">
-                <Phone className="size-3.5" /> {c.phone}
+              <a href={`tel:${c.phone}`} className="num inline-flex items-center gap-1 hover:text-b-700" dir="ltr">
+                <Phone className="size-3.5" aria-hidden /> {c.phone}
               </a>
             )}
           </p>
@@ -54,14 +74,14 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         <ClientActions client={c} waText={waText} />
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
-        <StatCard label="إجمالي الشغل" value={money(l.total)} />
-        <StatCard label="المدفوع" value={money(l.paid)} tone="ok" />
-        <StatCard label="المتبقي" value={money(l.remaining)} tone={l.remaining > 0 ? "warn" : "ok"} />
-        <StatCard label="رصيد مقدّم" value={money(l.advance)} />
-      </div>
+      <Stats>
+        <StatCard icon={ListChecks} label="إجمالي العمل" value={<Amount n={l.total} />} hint={tasks.length ? count(tasks.length, "task") : "لا مهام بعد"} />
+        <StatCard icon={Banknote} tone="ok" label="المدفوع" value={<Amount n={l.paid} />} hint={pays.length ? count(pays.length, "payment") : "لا دفعات بعد"} />
+        <StatCard icon={Wallet} tone={l.remaining > 0 ? "warn" : "ok"} label="المتبقي" value={<Amount n={l.remaining} />} hint={dues.length ? `على ${count(dues.length, "item")}` : "لا شيء مستحق"} />
+        <StatCard icon={PiggyBank} label="رصيد مقدّم" value={<Amount n={l.advance} />} hint={l.advance > 0 ? "يُخصم من العمل القادم" : "لا رصيد مسبق"} />
+      </Stats>
       {l.total > 0 && (
-        <div className="card mt-4 p-4">
+        <div className="card mt-3 p-4 md:mt-4 md:px-5">
           <div className="mb-2 flex justify-between text-sm">
             <span className="font-semibold">نسبة السداد</span>
             <span className="num text-ink-2">{fmtNum(paidPct)}٪</span>
@@ -69,95 +89,116 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           <Progress value={paidPct} tone="bg-ok" />
         </div>
       )}
+      {subs.length > 0 && (
+        <div className="mt-3 md:mt-4">
+          <SubscriptionsBanner clients={subs} />
+        </div>
+      )}
 
-      <div className="mt-6 flex flex-wrap gap-2">
-        <AddButton kind="task" {...opts} defaultClient={id} />
-        <AddButton kind="payment" variant="btn-secondary" clients={opts.clients} dues={dueOpts(d)} today={d.today} defaultClient={id} />
-        <AddButton kind="package" variant="btn-secondary" clients={opts.clients} defaultClient={id} />
-        <Link href={`/reports?type=client&client=${id}&period=all`} className="btn btn-secondary">
-          <FileText className="size-[18px]" /> كشف حساب
+      <div className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <AddButton kind="task" defaults={{ client: id }} />
+        <AddButton kind="payment" className="btn btn-secondary" defaults={{ client: id }} />
+        <AddButton kind="package" className="btn btn-secondary" defaults={{ client: id }} />
+        <Link href={`/reports?client=${id}&period=all`} className="btn btn-secondary">
+          <FileText className="size-[18px]" aria-hidden /> كشف حساب
         </Link>
+        {dues.length > 0 && (
+          <Link href={`/clients/${id}/invoice`} className="btn btn-secondary max-sm:col-span-2">
+            <ReceiptText className="size-[18px]" aria-hidden /> كشف مستحقات للعميل
+          </Link>
+        )}
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_400px]">
-        <Section title={`المهام (${fmtNum(tasks.length)})`} className="!p-0 [&>div:first-child]:px-5 [&>div:first-child]:pt-5">
+      <div className="mt-5 grid items-start gap-5 md:gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <Section flush title="المهام" hint={tasks.length ? `${openN ? `المفتوح ${fmtNum(openN)} من ` : ""}${fmtNum(tasks.length)}` : undefined}>
           {tasks.length ? (
-            <div className="divide-y divide-line border-t border-line">
-              {tasks.slice(0, 100).map((t) => (
-                <TaskRow
-                  key={t.id}
-                  task={t}
-                  clientName={c.name}
-                  showClient={false}
-                  remaining={l.taskRemaining.get(t.id) ?? 0}
-                  today={d.today}
-                  packageName={t.package_id ? pkgName.get(t.package_id) : undefined}
-                  opts={opts}
-                />
-              ))}
-              {tasks.length > 100 && (
-                <p className="p-3 text-center text-sm">
-                  <Link href={`/tasks?status=all&client=${id}`} className="font-semibold text-b-700">
+            <>
+              <div className="divide-y divide-line">
+                {tasks.slice(0, Math.max(SHOWN, openN)).map((t) => (
+                  <TaskRow key={t.id} task={t} clientName={c.name} showClient={false} remaining={l.taskRemaining.get(t.id) ?? 0} today={d.today} packageName={t.package_id ? pkgName.get(t.package_id) : undefined} />
+                ))}
+              </div>
+              {tasks.length > Math.max(SHOWN, openN) && (
+                <div className="border-t border-line p-3 text-center">
+                  <Link href={`/tasks?status=all&client=${id}`} className="btn btn-secondary btn-sm">
                     عرض كل المهام ({fmtNum(tasks.length)})
                   </Link>
-                </p>
+                </div>
               )}
-            </div>
+            </>
           ) : (
-            <Empty title="لا مهام لهذا العميل بعد" />
+            <Empty icon={ListChecks} title="لا مهام لهذا العميل بعد" action={<AddButton kind="task" className="btn btn-soft" defaults={{ client: id }} />} />
           )}
         </Section>
 
-        <div className="space-y-6">
+        <div className="grid min-w-0 gap-5 md:gap-6">
+          {c.notes && (
+            <Section title="ملاحظات">
+              <p className="whitespace-pre-line text-sm leading-7 break-words text-ink-2">{c.notes}</p>
+            </Section>
+          )}
           {pkgs.length > 0 && (
-            <Section title="الباقات">
-              <ul className="space-y-3">
-                {pkgs.map((k) => {
-                  const rem = l.taskRemaining.get(`${PKG_PREFIX}${k.id}`) ?? 0;
+            <Section flush title="الباقات" hint={count(pkgs.length, "package")}>
+              <ul className="divide-y divide-line">
+                {pkgs.slice(0, 6).map((k) => {
+                  const key = `${PKG_PREFIX}${k.id}`;
+                  const rem = l.taskRemaining.get(key) ?? 0;
                   return (
-                    <li key={k.id} className="rounded-xl border border-line p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold">{k.name}</span>
-                        <Badge className={k.status === "done" ? "bg-ok-bg text-ok-ink" : "bg-b-50 text-b-700"}>{k.status === "done" ? "منتهية" : "جارية"}</Badge>
+                    <li key={k.id} className="px-4 py-3 md:px-5">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 font-semibold break-words">{k.name}</span>
+                        <PackageToggle id={k.id} done={k.status === "done"} />
                       </div>
-                      <p className="num mt-1 text-sm text-ink-2">
-                        {fmtNum(k.price)} ج.م · {rem > 0 ? <span className="text-warn-ink">متبقٍ {fmtNum(rem)}</span> : <span className="text-ok-ink">مدفوعة</span>}
-                      </p>
-                      {rem > 0 && (
-                        <div className="mt-2">
-                          <PayRemaining clientId={id} itemKey={`${PKG_PREFIX}${k.id}`} />
-                        </div>
-                      )}
+                      <div className="mt-1 flex min-h-9 items-center justify-between gap-2">
+                        <span className="num text-sm text-ink-2">
+                          {money(k.price)} · {rem > 0 ? <span className="text-warn-ink">متبقٍ {fmtNum(rem)}</span> : <span className="text-ok-ink">مدفوعة</span>}
+                        </span>
+                        {rem > 0 && <PayButton client={id} target={key} amount={rem} />}
+                      </div>
                     </li>
                   );
                 })}
               </ul>
+              {pkgs.length > 6 && (
+                <div className="border-t border-line p-3 text-center">
+                  <Link href={`/packages?show=all&client=${id}`} className="btn btn-secondary btn-sm">
+                    كل الباقات ({fmtNum(pkgs.length)})
+                  </Link>
+                </div>
+              )}
             </Section>
           )}
-          <Section title="آخر الدفعات">
+          <Section flush title="آخر الدفعات">
             {pays.length ? (
-              <ul className="divide-y divide-line">
-                {pays.slice(0, 12).map((p) => (
-                  <li key={p.id} className="flex items-center justify-between py-2.5 text-sm">
-                    <span>
-                      <span className="num block font-bold">{money(p.amount)}</span>
-                      <span className="text-xs text-ink-3">
-                        {METHOD_LABELS[p.method]} · {fmtDate(p.paid_at)}
-                      </span>
-                    </span>
-                    {p.note && <span className="max-w-[45%] truncate text-xs text-ink-3">{p.note}</span>}
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul className="divide-y divide-line">
+                  {pays.slice(0, 8).map((p) => (
+                    <li key={p.id} data-row={p.id} className="collapsible">
+                      <div>
+                        <div className="flex items-center gap-2 py-2.5 pe-2 ps-4 md:ps-5">
+                          <span className="min-w-0 flex-1 text-sm">
+                            <span className="num block font-bold">{money(p.amount)}</span>
+                            <span className="block truncate text-[13px] text-ink-3">{[fmtDate(p.paid_at), METHOD_LABELS[p.method], titles.get(p.task_id ?? p.package_id ?? "") ?? "دفعة عامة", p.note].filter(Boolean).join(" · ")}</span>
+                          </span>
+                          <EditButton req={{ kind: "payment", item: p, itemTitle: titles.get(p.task_id ?? p.package_id ?? "") }} label="تعديل الدفعة" />
+                          <DeleteButton kind="payment" id={p.id} title="حذف الدفعة؟" text={`سيُحذف تسجيل دفعة ${money(p.amount)}، ويعود المبلغ إلى المستحقات.`} />
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {pays.length > 8 && (
+                  <div className="border-t border-line p-3 text-center">
+                    <Link href={`/money?tab=payments&client=${id}`} className="btn btn-secondary btn-sm">
+                      كل الدفعات ({fmtNum(pays.length)})
+                    </Link>
+                  </div>
+                )}
+              </>
             ) : (
-              <p className="text-sm text-ink-3">لا دفعات بعد.</p>
+              <Empty icon={HandCoins} title="لا دفعات بعد" />
             )}
           </Section>
-          {c.notes && (
-            <Section title="ملاحظات">
-              <p className="whitespace-pre-line text-sm leading-7 text-ink-2">{c.notes}</p>
-            </Section>
-          )}
         </div>
       </div>
     </>

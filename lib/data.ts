@@ -3,6 +3,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "./supabase/server";
 import { clientLedger, type Ledger } from "./balance";
+import { fetchAll } from "./fetch-all";
 import { todayCairo } from "./format";
 import type { Appointment, Client, Expense, Package, Payment, Profile, Task } from "./types";
 
@@ -28,6 +29,16 @@ const num = <T extends object>(rows: T[] | null, keys: (keyof T)[]): T[] =>
     return o;
   });
 
+const byClient = <T extends { client_id: string }>(rows: T[]) => {
+  const m = new Map<string, T[]>();
+  for (const r of rows) {
+    const l = m.get(r.client_id);
+    if (l) l.push(r);
+    else m.set(r.client_id, [r]);
+  }
+  return m;
+};
+
 /** المستخدم الحالي أو تحويل لصفحة الدخول */
 export const requireUser = cache(async () => {
   const sb = await supabaseServer();
@@ -39,37 +50,27 @@ export const requireUser = cache(async () => {
 });
 
 /**
- * كل بيانات المستخدم في طلب واحد لكل جدول.
- * الحجم المتوقع صغير (مئات الصفوف)، فالحساب في الذاكرة أبسط وأسرع من استعلامات كثيرة.
+ * كل بيانات المستخدم بطلب واحد لكل جدول (وعلى دفعات إن تجاوزت ألف صف)، كلها على التوازي.
+ * الحجم المتوقع صغير، فالحساب في الذاكرة أبسط وأسرع من استعلامات كثيرة.
  */
 async function loadData(): Promise<Data> {
   const { sb, user } = await requireUser();
   const [profile, clients, tasks, packages, payments, expenses, appointments] = await Promise.all([
     sb.from("profiles").select("id, display_name, business_name, monthly_goal").eq("id", user.id).maybeSingle(),
-    sb.from("clients").select("id, name, phone, field, billing_type, monthly_fee, notes, archived, created_at").order("name"),
-    sb.from("tasks").select("id, client_id, package_id, title, type, status, price, hours, due_date, notes, created_at, completed_at").order("created_at", { ascending: false }),
-    sb.from("packages").select("id, client_id, name, price, status, created_at, completed_at").order("created_at", { ascending: false }),
-    sb.from("payments").select("id, client_id, task_id, package_id, amount, method, paid_at, note, created_at").order("paid_at", { ascending: false }),
-    sb.from("expenses").select("id, title, category, amount, monthly, spent_at, created_at").order("spent_at", { ascending: false }),
-    sb.from("appointments").select("id, client_id, title, starts_at, notes, created_at").order("starts_at"),
+    fetchAll<Client>((a, b) => sb.from("clients").select("id, name, phone, field, billing_type, monthly_fee, notes, archived, created_at").order("name").order("id").range(a, b)),
+    fetchAll<Task>((a, b) => sb.from("tasks").select("id, client_id, package_id, title, type, status, price, hours, due_date, notes, created_at, completed_at").order("created_at", { ascending: false }).order("id").range(a, b)),
+    fetchAll<Package>((a, b) => sb.from("packages").select("id, client_id, name, price, status, created_at, completed_at").order("created_at", { ascending: false }).order("id").range(a, b)),
+    fetchAll<Payment>((a, b) => sb.from("payments").select("id, client_id, task_id, package_id, amount, method, paid_at, note, created_at").order("paid_at", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)),
+    fetchAll<Expense>((a, b) => sb.from("expenses").select("id, title, category, amount, monthly, spent_at, created_at").order("spent_at", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)),
+    fetchAll<Appointment>((a, b) => sb.from("appointments").select("id, client_id, title, starts_at, notes, created_at").order("starts_at").order("id").range(a, b)),
   ]);
-  const err = [clients, tasks, packages, payments, expenses, appointments].find((r) => r.error)?.error;
-  if (err) throw new Error(`تعذّر تحميل البيانات: ${err.message}`);
 
-  const c = num<Client>(clients.data, ["monthly_fee"]);
-  const t = num<Task>(tasks.data, ["price", "hours"]);
-  const k = num<Package>(packages.data, ["price"]);
-  const p = num<Payment>(payments.data, ["amount"]);
-  const ledgers = new Map<string, Ledger>();
-  for (const cl of c)
-    ledgers.set(
-      cl.id,
-      clientLedger(
-        t.filter((x) => x.client_id === cl.id),
-        p.filter((x) => x.client_id === cl.id),
-        k.filter((x) => x.client_id === cl.id),
-      ),
-    );
+  const c = num<Client>(clients, ["monthly_fee"]);
+  const t = num<Task>(tasks, ["price", "hours"]);
+  const k = num<Package>(packages, ["price"]);
+  const p = num<Payment>(payments, ["amount"]);
+  const tBy = byClient(t), pBy = byClient(p), kBy = byClient(k);
+  const ledgers = new Map<string, Ledger>(c.map((cl) => [cl.id, clientLedger(tBy.get(cl.id) ?? [], pBy.get(cl.id) ?? [], kBy.get(cl.id) ?? [])]));
 
   const prof = profile.data ? { ...profile.data, monthly_goal: profile.data.monthly_goal === null ? null : Number(profile.data.monthly_goal) } : null;
   return {
@@ -82,12 +83,10 @@ async function loadData(): Promise<Data> {
     tasks: t,
     packages: k,
     payments: p,
-    expenses: num<Expense>(expenses.data, ["amount"]),
-    appointments: appointments.data ?? [],
+    expenses: num<Expense>(expenses, ["amount"]),
+    appointments,
     ledgers,
   };
 }
 
 export const getData = cache(loadData);
-/** نسخة غير مخزنة مؤقتًا (بعد تعديل داخل نفس الطلب، مثل المساعد الذكي) */
-export const getFreshData = loadData;

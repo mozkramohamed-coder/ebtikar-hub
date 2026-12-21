@@ -2,166 +2,166 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  Bell,
-  CalendarDays,
-  ChartColumn,
-  ChevronLeft,
-  LayoutGrid,
-  ListChecks,
-  Menu,
-  Package,
-  Receipt,
-  Settings,
-  Sparkles,
-  Users,
-  Wallet,
-  X,
-} from "lucide-react";
-import { useEffect, useState } from "react";
-import { Logo, Mark } from "./ui";
+import { Bell, LogOut, Menu as MenuIcon, Plus, Search, Settings, X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { fmtNum } from "@/lib/format";
+import { openForm } from "./form-host";
+import { Menu } from "./menu";
+import { NAV, QUICK_ADD } from "./nav-items";
+import { openPalette } from "./palette";
+import { Avatar, Logo } from "./ui";
 
-export const NAV = [
-  { href: "/", label: "الرئيسية", icon: LayoutGrid },
-  { href: "/tasks", label: "المهام", icon: ListChecks },
-  { href: "/clients", label: "العملاء", icon: Users },
-  { href: "/money", label: "المالية", icon: Wallet },
-  { href: "/packages", label: "الباقات", icon: Package },
-  { href: "/expenses", label: "المصروفات", icon: Receipt },
-  { href: "/calendar", label: "التقويم", icon: CalendarDays },
-  { href: "/reports", label: "التقارير", icon: ChartColumn },
-];
-
+interface Counts {
+  open: number;
+  unread: number;
+}
 const active = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
+const quick = QUICK_ADD.map((a) => ({ label: a.label, icon: a.icon, onSelect: () => openForm({ kind: a.kind }) }));
 
-function NavList({ onNavigate, counts }: { onNavigate?: () => void; counts: { open: number; unread: number } }) {
+function NavList({ onNavigate, counts }: { onNavigate?: () => void; counts: Counts }) {
   const path = usePathname();
+  const item = ({ href, label, icon: Icon }: (typeof NAV)[number], n = 0, badge = "bg-spark text-navy") => {
+    const on = active(path, href);
+    return (
+      <Link
+        key={href}
+        href={href}
+        onClick={onNavigate}
+        aria-current={on ? "page" : undefined}
+        className={`group relative flex h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-[15px] font-semibold transition-colors duration-200 ${on ? "bg-b-600 text-white" : "text-b-200 hover:bg-white/[0.07] hover:text-white"}`}
+      >
+        <Icon className="size-5 transition-transform duration-200 group-hover:scale-110" aria-hidden />
+        <span className="flex-1">{label}</span>
+        {n > 0 && (
+          <span key={n} className={`num grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-xs font-bold animate-pop ${badge}`}>
+            {n > 99 ? "+٩٩" : fmtNum(n)}
+          </span>
+        )}
+      </Link>
+    );
+  };
   return (
     <nav className="flex flex-col gap-1" aria-label="القائمة الرئيسية">
-      {NAV.map(({ href, label, icon: Icon }) => {
-        const on = active(path, href);
-        return (
-          <Link
-            key={href}
-            href={href}
-            onClick={onNavigate}
-            aria-current={on ? "page" : undefined}
-            className={`flex h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-semibold transition ${on ? "bg-b-600 text-white" : "text-b-200 hover:bg-white/5 hover:text-white"}`}
-          >
-            <Icon className="size-5" aria-hidden />
-            <span className="flex-1">{label}</span>
-            {href === "/tasks" && counts.open > 0 && <span className="num rounded-full bg-spark px-2 text-xs font-bold text-navy">{counts.open}</span>}
-            {on && <ChevronLeft className="size-4 text-spark" aria-hidden />}
-          </Link>
-        );
-      })}
-      <Link
-        href="/assistant"
-        onClick={onNavigate}
-        className={`mt-3 flex items-center gap-3 rounded-xl border border-[#2b2890] bg-navy-2 p-3 transition hover:border-[color:var(--color-b-400)] ${active(path, "/assistant") ? "ring-2 ring-b-500" : ""}`}
-      >
-        <span className="grid size-9 place-items-center rounded-lg bg-white">
-          <Mark className="size-6" />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-sm font-bold text-white">مساعد ابتكار الذكي</span>
-          <span className="block text-xs text-b-300">اسأل أو أضِف بجملة واحدة</span>
-        </span>
-      </Link>
-      <div className="mt-3 border-t border-white/10 pt-3">
-        {[
-          { href: "/notifications", label: "الإشعارات", icon: Bell, n: counts.unread },
-          { href: "/settings", label: "الإعدادات", icon: Settings, n: 0 },
-        ].map(({ href, label, icon: Icon, n }) => (
-          <Link
-            key={href}
-            href={href}
-            onClick={onNavigate}
-            aria-current={active(path, href) ? "page" : undefined}
-            className={`flex h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-semibold ${active(path, href) ? "bg-white/10 text-white" : "text-b-200 hover:bg-white/5 hover:text-white"}`}
-          >
-            <Icon className="size-5" aria-hidden />
-            <span className="flex-1">{label}</span>
-            {n > 0 && <span className="num rounded-full bg-bad px-2 text-xs font-bold text-white">{n}</span>}
-          </Link>
-        ))}
-      </div>
+      {NAV.map((x) => item(x, x.href === "/tasks" ? counts.open : 0))}
+      <span className="my-3 h-px bg-white/10" />
+      {item({ href: "/notifications", label: "الإشعارات", icon: Bell }, counts.unread, "bg-bad text-white")}
+      {item({ href: "/settings", label: "الإعدادات", icon: Settings })}
     </nav>
   );
 }
 
-export function Sidebar({ name, email, counts }: { name: string; email: string; counts: { open: number; unread: number } }) {
+function Account({ name, email, onNavigate }: { name: string; email: string; onNavigate?: () => void }) {
   return (
-    <aside className="sticky top-0 hidden h-dvh w-[272px] shrink-0 flex-col overflow-y-auto bg-navy p-5 lg:flex">
-      <Link href="/" className="mb-8 block" aria-label="الرئيسية">
+    <div className="mt-auto pt-5">
+      <div className="flex items-center gap-1 rounded-xl bg-white/5 p-2">
+        <Link href="/settings" onClick={onNavigate} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 transition-colors hover:bg-white/5">
+          <Avatar name={name} className="size-9 !bg-b-600 !text-white" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-bold text-white">{name}</span>
+            <span className="block truncate text-end text-xs text-b-300" dir="ltr">
+              {email}
+            </span>
+          </span>
+        </Link>
+        <form action="/auth/signout" method="post">
+          <button className="grid size-9 place-items-center rounded-lg text-b-300 transition hover:bg-white/10 hover:text-white" aria-label="تسجيل الخروج" title="تسجيل الخروج">
+            <LogOut className="size-[18px]" />
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export function Sidebar({ name, email, counts }: { name: string; email: string; counts: Counts }) {
+  return (
+    <aside className="sticky top-0 hidden h-dvh w-[264px] shrink-0 flex-col overflow-y-auto bg-navy p-4 [scrollbar-width:thin] lg:flex">
+      <Link href="/" className="mb-6 mt-2 block self-start px-2" aria-label="الرئيسية">
         <Logo white className="h-10 w-auto" />
       </Link>
-      <NavList counts={counts} />
-      <div className="mt-auto flex items-center gap-3 rounded-xl bg-white/5 p-3">
-        <span className="grid size-9 place-items-center rounded-full bg-b-600 font-bold text-white">{name.slice(0, 1)}</span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-bold text-white">{name}</span>
-          <span className="block truncate text-xs text-b-300" dir="ltr">
-            {email}
-          </span>
-        </span>
+      <div className="mb-4 flex gap-2">
+        <button type="button" onClick={openPalette} className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 text-sm text-b-200 transition hover:border-white/30 hover:bg-white/10 hover:text-white">
+          <Search className="size-4" aria-hidden />
+          <span className="flex-1 text-start">بحث سريع</span>
+          <kbd className="rounded-md bg-white/10 px-1.5 py-0.5 font-sans text-[11px]" dir="ltr">
+            Ctrl K
+          </kbd>
+        </button>
+        <Menu label="إضافة سريعة" title="إضافة سريعة" className="grid size-10 shrink-0 place-items-center rounded-xl bg-spark text-navy transition hover:brightness-95 active:scale-90" items={quick}>
+          <Plus className="size-5" strokeWidth={2.5} />
+        </Menu>
       </div>
+      <NavList counts={counts} />
+      <Account name={name} email={email} />
     </aside>
   );
 }
 
 /** الشريط العلوي والقائمة الجانبية والشريط السفلي على الجوال */
-export function MobileBar({ counts }: { counts: { open: number; unread: number } }) {
-  const [open, setOpen] = useState(false);
+export function MobileBar({ name, email, counts }: { name: string; email: string; counts: Counts }) {
   const path = usePathname();
-  useEffect(() => setOpen(false), [path]);
-  const bottom = [NAV[0], NAV[1], { href: "/assistant", label: "المساعد", icon: Sparkles }, NAV[3], NAV[2]];
+  const ref = useRef<HTMLDialogElement>(null);
+  const close = () => ref.current?.close();
+  useEffect(() => ref.current?.close(), [path]);
+  const tab = ({ href, label, icon: Icon }: (typeof NAV)[number]) => {
+    const on = active(path, href);
+    return (
+      <Link key={href} href={href} aria-current={on ? "page" : undefined} className={`flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors active:scale-95 ${on ? "text-b-600" : "text-ink-3"}`}>
+        <span className={`grid h-7 w-14 place-items-center rounded-full transition-colors duration-300 ${on ? "bg-b-50" : ""}`}>
+          <Icon className="size-[21px]" aria-hidden />
+        </span>
+        {label}
+      </Link>
+    );
+  };
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-surface/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden">
-        <button className="grid size-10 place-items-center rounded-xl hover:bg-surface-2" onClick={() => setOpen(true)} aria-label="فتح القائمة">
-          <Menu className="size-6" />
-        </button>
-        <Link href="/" aria-label="الرئيسية">
-          <Logo className="h-8 w-auto" />
-        </Link>
-        <Link href="/notifications" className="relative grid size-10 place-items-center rounded-xl hover:bg-surface-2" aria-label={`الإشعارات${counts.unread ? ` (${counts.unread} جديدة)` : ""}`}>
-          <Bell className="size-6" />
-          {counts.unread > 0 && <span className="absolute end-1.5 top-1.5 size-2.5 rounded-full bg-bad ring-2 ring-surface" />}
-        </Link>
+      <header className="no-print sticky top-0 z-30 border-b border-line bg-surface/95 pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden">
+        <div className="flex h-14 items-center gap-1 px-2">
+          <button type="button" className="icon-btn !size-11 !text-ink" onClick={() => ref.current?.showModal()} aria-label="فتح القائمة">
+            <MenuIcon className="size-6" />
+          </button>
+          <Link href="/" aria-label="الرئيسية" className="flex-1">
+            <Logo className="h-8 w-auto" />
+          </Link>
+          <button type="button" className="icon-btn !size-11 !text-ink" onClick={openPalette} aria-label="بحث سريع">
+            <Search className="size-[22px]" />
+          </button>
+          <Link href="/notifications" className="icon-btn relative !size-11 !text-ink" aria-label={`الإشعارات${counts.unread ? ` (${fmtNum(counts.unread)} غير مقروءة)` : ""}`}>
+            <Bell className="size-[22px]" />
+            {counts.unread > 0 && <span className="absolute end-2.5 top-2.5 size-2.5 rounded-full bg-bad ring-2 ring-surface animate-pop" />}
+          </Link>
+        </div>
       </header>
 
-      {open && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="القائمة">
-          <button className="absolute inset-0 bg-navy/50 animate-fade" onClick={() => setOpen(false)} aria-label="إغلاق القائمة" />
-          <div className="absolute inset-y-0 start-0 w-[86%] max-w-[320px] overflow-y-auto bg-navy p-5 pt-[calc(env(safe-area-inset-top)+20px)] animate-rise">
-            <div className="mb-6 flex items-center justify-between">
-              <Logo white className="h-9 w-auto" />
-              <button onClick={() => setOpen(false)} className="grid size-10 place-items-center rounded-xl text-white hover:bg-white/10" aria-label="إغلاق">
-                <X className="size-6" />
-              </button>
-            </div>
-            <NavList counts={counts} onNavigate={() => setOpen(false)} />
+      <dialog
+        ref={ref}
+        aria-label="القائمة"
+        onMouseDown={(e) => e.target === ref.current && close()}
+        className="sheet drawer-start fixed inset-y-0 start-0 end-auto m-0 h-dvh max-h-dvh w-[84%] max-w-[320px] overflow-y-auto bg-navy p-0 text-white"
+      >
+        <div className="flex min-h-full flex-col p-4 pb-[calc(env(safe-area-inset-bottom)+16px)] pt-[calc(env(safe-area-inset-top)+16px)]">
+          <div className="mb-5 flex items-center justify-between ps-2">
+            <Logo white className="h-9 w-auto" />
+            <button type="button" onClick={close} className="grid size-11 place-items-center rounded-xl text-white transition hover:bg-white/10" aria-label="إغلاق القائمة">
+              <X className="size-6" />
+            </button>
           </div>
+          <NavList counts={counts} onNavigate={close} />
+          <Account name={name} email={email} onNavigate={close} />
         </div>
-      )}
+      </dialog>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="التنقل السريع">
-        {bottom.map(({ href, label, icon: Icon }) => {
-          const on = active(path, href);
-          return (
-            <Link key={href} href={href} aria-current={on ? "page" : undefined} className={`flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold ${on ? "text-b-600" : "text-ink-3"}`}>
-              {href === "/assistant" ? (
-                <span className="-mt-6 grid size-12 place-items-center rounded-2xl bg-navy shadow-[var(--shadow-pop)]">
-                  <Mark white className="size-7" />
-                </span>
-              ) : (
-                <Icon className="size-[22px]" aria-hidden />
-              )}
-              {label}
-            </Link>
-          );
-        })}
+      <nav className="no-print fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="التنقل السريع">
+        {tab(NAV[0])}
+        {tab(NAV[1])}
+        <div className="grid place-items-center">
+          <Menu label="إضافة سريعة" className="group grid size-[52px] -translate-y-3 place-items-center rounded-2xl bg-b-600 text-white shadow-[0_8px_20px_rgb(81_70_225/0.4)] transition active:scale-90" items={quick}>
+            <Plus className="size-6" strokeWidth={2.5} />
+          </Menu>
+        </div>
+        {tab(NAV[3])}
+        {tab(NAV[2])}
       </nav>
     </>
   );

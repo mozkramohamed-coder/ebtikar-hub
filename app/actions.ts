@@ -4,10 +4,10 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { notify } from "@/lib/notify";
 import { z } from "zod";
-import { requireUser } from "@/lib/data";
-import { PKG_PREFIX } from "@/lib/balance";
-import { clientLedger } from "@/lib/balance";
-import { todayCairo, cairoToIso, money } from "@/lib/format";
+import { getData, requireUser } from "@/lib/data";
+import { dueSubscriptions, missingFixed, subscriptionName } from "@/lib/recurring";
+import { clientLedger, PKG_PREFIX } from "@/lib/balance";
+import { cairoToIso, money } from "@/lib/format";
 import {
   appointmentSchema,
   clientSchema,
@@ -30,6 +30,8 @@ export interface ActionState {
   values?: Record<string, string>;
   /** يتغير مع كل نجاح ليعيد النموذج ضبط نفسه */
   stamp?: number;
+  /** معرّف الصف المضاف، لزر «تراجع» */
+  id?: string;
 }
 
 const DB_ERRORS: Record<string, string> = {
@@ -55,16 +57,16 @@ const idOf = (fd: FormData) => {
 async function save<S extends z.ZodTypeAny>(
   schema: S,
   fd: FormData,
-  run: (data: z.output<S>, id: string | null) => PromiseLike<{ error: { message: string } | null }>,
+  run: (data: z.output<S>, id: string | null) => PromiseLike<{ error: { message: string } | null; data?: unknown }>,
   okMessage: string,
 ): Promise<ActionState> {
   const values = formObject(fd);
   const parsed = schema.safeParse(values);
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values, message: "راجع الحقول المحددة باللون الأحمر." };
-  const { error } = await run(parsed.data, idOf(fd));
+  const { error, data } = await run(parsed.data, idOf(fd));
   if (error) return { ...dbError(error.message), values };
   refresh();
-  return { ok: true, message: okMessage, stamp: Date.now() };
+  return { ok: true, message: okMessage, stamp: Date.now(), id: (data as { id?: string } | null | undefined)?.id };
 }
 
 // ---------- العملاء ----------
@@ -83,8 +85,9 @@ export async function saveClient(_: ActionState, fd: FormData): Promise<ActionSt
 
 export async function archiveClient(id: string, archived: boolean) {
   const { sb } = await requireUser();
-  await sb.from("clients").update({ archived }).eq("id", z.string().uuid().parse(id));
+  const { error } = await sb.from("clients").update({ archived }).eq("id", z.string().uuid().parse(id));
   refresh();
+  return error ? "تعذّر تحديث العميل." : null;
 }
 
 export async function deleteClient(id: string) {
@@ -114,19 +117,18 @@ export async function saveTask(_: ActionState, fd: FormData): Promise<ActionStat
   );
 }
 
-export async function setTaskStatus(id: string, status: TaskStatus) {
+/** يغيّر الحالة. completedAt يُمرَّر عند «تراجع» فقط ليعود تاريخ التسليم الأصلي كما كان. */
+export async function setTaskStatus(id: string, status: TaskStatus, completedAt?: string | null) {
   const { sb } = await requireUser();
   const s = z.enum(["todo", "doing", "review", "done"]).parse(status);
   const tid = z.string().uuid().parse(id);
-  const { data: row, error } = await sb
-    .from("tasks")
-    .update({ status: s, completed_at: s === "done" ? new Date().toISOString() : null })
-    .eq("id", tid)
-    .select("client_id, package_id, title")
-    .maybeSingle();
+  const at = completedAt && !Number.isNaN(Date.parse(completedAt)) ? completedAt : new Date().toISOString();
+  let q = sb.from("tasks").update({ status: s, completed_at: s === "done" ? at : null }).eq("id", tid);
+  if (s === "done") q = q.neq("status", "done"); // المسلَّمة أصلًا تحتفظ بتاريخ تسليمها
+  const { data: row, error } = await q.select("client_id, package_id, title").maybeSingle();
   refresh();
   if (error) return "تعذّر تحديث الحالة.";
-  if (s === "done" && row && !row.package_id) after(() => deliveredUnpaid(tid, row.client_id, row.title));
+  if (s === "done" && row && !row.package_id && completedAt === undefined) after(() => deliveredUnpaid(tid, row.client_id, row.title));
   return null;
 }
 
@@ -173,11 +175,34 @@ export async function savePackage(_: ActionState, fd: FormData): Promise<ActionS
 
 export async function setPackageStatus(id: string, done: boolean) {
   const { sb } = await requireUser();
-  await sb
+  const { error } = await sb
     .from("packages")
     .update({ status: done ? "done" : "active", completed_at: done ? new Date().toISOString() : null })
     .eq("id", z.string().uuid().parse(id));
   refresh();
+  return error ? "تعذّر تحديث الباقة." : null;
+}
+
+/** ينشئ باقة هذا الشهر للعملاء الشهريين الذين لم تُنشأ لهم بعد. يرجّع معرّفات ما أُنشئ (للتراجع). */
+export async function createSubscriptions(clientIds: string[]): Promise<{ error?: string; ids: string[] }> {
+  const { sb } = await requireUser();
+  const d = await getData();
+  const want = new Set(z.array(z.string().uuid()).max(500).parse(clientIds));
+  // نعيد الحساب على الخادم حتى لا يُكرَّر اشتراك أُنشئ من جهاز آخر
+  const rows = dueSubscriptions(d.clients, d.packages, d.today)
+    .filter((c) => want.has(c.id))
+    .map((c) => ({ client_id: c.id, name: subscriptionName(d.today), price: c.monthly_fee }));
+  if (!rows.length) return { ids: [], error: "اشتراكات هذا الشهر مسجلة بالفعل." };
+  const { data, error } = await sb.from("packages").insert(rows).select("id");
+  refresh();
+  return error ? { ids: [], error: "تعذّر إنشاء الاشتراكات." } : { ids: (data ?? []).map((x) => x.id as string) };
+}
+
+export async function undoSubscriptions(ids: string[]) {
+  const { sb } = await requireUser();
+  const { error } = await sb.from("packages").delete().in("id", z.array(z.string().uuid()).max(500).parse(ids));
+  refresh();
+  return error ? "تعذّر التراجع." : null;
 }
 
 export async function deletePackage(id: string) {
@@ -200,35 +225,10 @@ export async function savePayment(_: ActionState, fd: FormData): Promise<ActionS
         task_id: target && !target.startsWith(PKG_PREFIX) && target !== "general" ? target : null,
         package_id: target.startsWith(PKG_PREFIX) ? target.slice(PKG_PREFIX.length) : null,
       };
-      return id ? sb.from("payments").update(row).eq("id", id) : sb.from("payments").insert(row);
+      return id ? sb.from("payments").update(row).eq("id", id) : sb.from("payments").insert(row).select("id").single();
     },
-    "تم تسجيل الدفعة.",
+    idOf(fd) ? "تم حفظ الدفعة." : "تم تسجيل الدفعة.",
   );
-}
-
-/** يسجّل دفعة بكامل المتبقي على مهمة أو باقة */
-export async function payRemaining(clientId: string, key: string, method: "cash" | "vodafone" | "instapay" | "bank" = "cash") {
-  const { sb } = await requireUser();
-  const cid = z.string().uuid().parse(clientId);
-  const [t, p, k] = await Promise.all([
-    sb.from("tasks").select("id, client_id, package_id, price, created_at, status, title, type, hours, due_date, notes, completed_at").eq("client_id", cid),
-    sb.from("payments").select("id, client_id, task_id, package_id, amount, method, paid_at, note, created_at").eq("client_id", cid),
-    sb.from("packages").select("id, client_id, name, price, status, created_at, completed_at").eq("client_id", cid),
-  ]);
-  const l = clientLedger(t.data ?? [], (p.data ?? []).map((x) => ({ ...x, amount: Number(x.amount) })), k.data ?? []);
-  const remaining = l.taskRemaining.get(key) ?? 0;
-  if (remaining <= 0) return "لا يوجد مبلغ متبقٍ على هذا البند.";
-  const isPkg = key.startsWith(PKG_PREFIX);
-  const { error } = await sb.from("payments").insert({
-    client_id: cid,
-    amount: remaining,
-    method,
-    paid_at: todayCairo(),
-    task_id: isPkg ? null : key,
-    package_id: isPkg ? key.slice(PKG_PREFIX.length) : null,
-  });
-  refresh();
-  return error ? "تعذّر تسجيل الدفعة." : null;
 }
 
 export async function deletePayment(id: string) {
@@ -247,6 +247,24 @@ export async function saveExpense(_: ActionState, fd: FormData): Promise<ActionS
     (d, id) => (id ? sb.from("expenses").update(d).eq("id", id) : sb.from("expenses").insert(d)),
     "تم حفظ المصروف.",
   );
+}
+
+/** يسجّل المصروفات الثابتة من الشهر الماضي التي لم تُسجَّل هذا الشهر */
+export async function repeatFixedExpenses(): Promise<{ error?: string; ids: string[] }> {
+  const { sb } = await requireUser();
+  const d = await getData();
+  const rows = missingFixed(d.expenses, d.today);
+  if (!rows.length) return { ids: [], error: "مصروفات هذا الشهر الثابتة مسجلة بالفعل." };
+  const { data, error } = await sb.from("expenses").insert(rows).select("id");
+  refresh();
+  return error ? { ids: [], error: "تعذّر تسجيل المصروفات." } : { ids: (data ?? []).map((x) => x.id as string) };
+}
+
+export async function undoExpenses(ids: string[]) {
+  const { sb } = await requireUser();
+  const { error } = await sb.from("expenses").delete().in("id", z.array(z.string().uuid()).max(500).parse(ids));
+  refresh();
+  return error ? "تعذّر التراجع." : null;
 }
 
 export async function deleteExpense(id: string) {

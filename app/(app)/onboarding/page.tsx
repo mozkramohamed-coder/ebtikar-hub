@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { ArrowLeft, BellRing, FileSpreadsheet, Sparkles } from "lucide-react";
+import { ArrowLeft, BellRing, FileSpreadsheet } from "lucide-react";
 import { getData } from "@/lib/data";
+import { count } from "@/lib/plural";
 import { notifyLater } from "@/lib/notify";
 import { saveProfile } from "@/app/actions";
 import { ActionForm, Field, Input, Submit } from "@/components/form";
@@ -23,7 +24,7 @@ export default async function Onboarding() {
     email: {
       subject: "أهلًا بك في ابتكار — حسابك جاهز",
       intro: "تم تفعيل حسابك بنجاح. من هنا تدير عملاءك ومهامك ودفعاتك في مكان واحد.",
-      items: ["أضف عملاءك أو استورد نسختك الاحتياطية من الإعدادات", "ثبّت التطبيق على جوالك وفعّل الإشعارات", "اسأل المساعد الذكي عن أي شيء في عملك"],
+      items: ["أضف عملاءك أو استورد نسختك الاحتياطية من الإعدادات", "ثبّت التطبيق على جوالك وفعّل الإشعارات", "سجّل دفعاتك ومصروفاتك وتابع صافي ربحك من التقارير"],
       cta: "ابدأ الآن",
     },
   });
@@ -41,13 +42,13 @@ export default async function Onboarding() {
         </div>
       </div>
 
-      <ol className="space-y-5">
+      <ol className="stagger space-y-4 md:space-y-5">
         <li className="card p-5 sm:p-6">
           <h2 className="mb-1 flex items-center gap-2 text-lg font-bold">
             <span className="grid size-7 place-items-center rounded-full bg-b-600 text-sm text-white">١</span> عرّفنا بنفسك
           </h2>
           <p className="mb-4 text-sm text-ink-3">الهدف الشهري يساعدك على متابعة دخلك من الرئيسية.</p>
-          <ActionForm action={saveProfile} schema="profile" resetOnSuccess={false} className="grid gap-4 sm:grid-cols-3">
+          <ActionForm action={saveProfile} schema="profile" resetOnSuccess={false} successToast className="grid gap-4 sm:grid-cols-3">
             <Field name="display_name" label="الاسم" required>
               <Input name="display_name" defaultValue={d.profile?.display_name ?? d.displayName} />
             </Field>
@@ -68,18 +69,18 @@ export default async function Onboarding() {
             <span className="grid size-7 place-items-center rounded-full bg-b-600 text-sm text-white">٢</span> بياناتك
           </h2>
           {hasData ? (
-            <p className="text-sm text-ok-ink">لديك {d.clients.length} عميل بالفعل. ممتاز!</p>
+            <p className="text-sm text-ok-ink">لديك {count(d.clients.length, "client")} بالفعل.</p>
           ) : (
             <>
               <p className="mb-4 flex items-center gap-2 text-sm text-ink-3">
-                <FileSpreadsheet className="size-4" /> عندك نسخة احتياطية من النسخة القديمة؟ ارفعها هنا، أو أضف أول عميل.
+                <FileSpreadsheet className="size-4" /> لديك نسخة احتياطية من النسخة القديمة؟ ارفعها هنا، أو أضف أول عميل.
               </p>
               <ImportForm />
               <div className="mt-4 flex items-center gap-3 text-sm text-ink-3">
                 <span className="h-px flex-1 bg-line" /> أو <span className="h-px flex-1 bg-line" />
               </div>
               <div className="mt-4">
-                <AddButton kind="client" label="أضف أول عميل" variant="btn-secondary" />
+                <AddButton kind="client" label="أضف أول عميل" className="btn btn-secondary" />
               </div>
             </>
           )}
@@ -93,9 +94,6 @@ export default async function Onboarding() {
           <div className="flex flex-wrap gap-3">
             <Link href="/settings#notifications" className="btn btn-secondary">
               <BellRing className="size-4" /> إعداد الإشعارات
-            </Link>
-            <Link href="/assistant" className="btn btn-secondary">
-              <Sparkles className="size-4" /> جرّب المساعد الذكي
             </Link>
           </div>
         </li>

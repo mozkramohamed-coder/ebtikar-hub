@@ -1,6 +1,8 @@
 import type { Data } from "./data";
 import { PKG_PREFIX } from "./balance";
-import { monthOf } from "./format";
+import { monthOf, validMonth } from "./format";
+import { matches } from "./search";
+import { STATUS_ORDER } from "./constants";
 import type { Package, Payment, Task, TaskStatus } from "./types";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -16,7 +18,15 @@ export interface TaskFilter {
 }
 
 export function parseTaskFilter(sp: SP): TaskFilter {
-  return { status: one(sp, "status") ?? "open", type: one(sp, "type"), client: one(sp, "client"), pay: one(sp, "pay") ?? "all", q: one(sp, "q")?.trim().slice(0, 80) };
+  const status = one(sp, "status") ?? "";
+  const pay = one(sp, "pay") ?? "";
+  return {
+    status: status === "all" || STATUS_ORDER.includes(status as TaskStatus) ? status : "open",
+    type: one(sp, "type"),
+    client: one(sp, "client"),
+    pay: pay === "owes" || pay === "paid" ? pay : "all",
+    q: one(sp, "q")?.trim().slice(0, 80) || undefined,
+  };
 }
 
 /** نفس التصفية في صفحة المهام وفي التصدير، ليطابق الملف ما يظهر أمامك */
@@ -26,17 +36,17 @@ export function filterTasks(d: Data, f: TaskFilter): Task[] {
       if (f.status === "open" ? t.status === "done" : f.status !== "all" && t.status !== (f.status as TaskStatus)) return false;
       if (f.type && t.type !== f.type) return false;
       if (f.client && t.client_id !== f.client) return false;
-      if (f.q) {
-        const q = f.q.toLowerCase();
-        const hay = `${t.title} ${d.clientMap.get(t.client_id)?.name ?? ""} ${t.notes ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      if (f.q && !matches(`${t.title} ${d.clientMap.get(t.client_id)?.name ?? ""} ${t.notes ?? ""}`, f.q)) return false;
       const rem = d.ledgers.get(t.client_id)?.taskRemaining.get(t.id) ?? 0;
       if (f.pay === "owes" && !(rem > 0)) return false;
       if (f.pay === "paid" && !(rem <= 0 && t.price > 0)) return false;
       return true;
     })
-    .sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || b.created_at.localeCompare(a.created_at));
+    .sort((a, b) =>
+      // المفتوح أولًا بالأقرب موعدًا، ثم المسلَّم من الأحدث
+      a.status === "done" && b.status === "done"
+        ? (b.completed_at ?? b.created_at).localeCompare(a.completed_at ?? a.created_at)
+        : Number(a.status === "done") - Number(b.status === "done") || (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || b.created_at.localeCompare(a.created_at));
 }
 
 export function taskFilterQuery(f: TaskFilter): string {
@@ -54,7 +64,8 @@ export interface MoneyFilter {
 }
 
 export function parseMoneyFilter(sp: SP): MoneyFilter {
-  return { client: one(sp, "client"), month: one(sp, "month") ?? "all" };
+  const month = one(sp, "month");
+  return { client: one(sp, "client"), month: validMonth(month) ? month : "all" };
 }
 
 export function moneyScope(d: Data, f: MoneyFilter) {

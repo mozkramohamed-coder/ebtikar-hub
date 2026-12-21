@@ -21,7 +21,6 @@ export default function manifest(): MetadataRoute.Manifest {
     shortcuts: [
       { name: "مهمة جديدة", url: "/tasks?new=1" },
       { name: "تسجيل دفعة", url: "/money?new=1" },
-      { name: "المساعد الذكي", url: "/assistant" },
     ],
   };
 }

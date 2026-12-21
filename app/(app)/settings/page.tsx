@@ -44,23 +44,23 @@ export default async function SettingsPage() {
   return (
     <>
       <PageHeader title="الإعدادات" subtitle={d.user.email} />
-      <nav aria-label="أقسام الإعدادات" className="mb-5 flex gap-2 overflow-x-auto pb-1">
+      <nav aria-label="أقسام الإعدادات" className="scroll-row mb-5">
         {LINKS.map(([id, label]) => (
-          <a key={id} href={`#${id}`} className="chip shrink-0">
+          <a key={id} href={`#${id}`} className="chip">
             {label}
           </a>
         ))}
       </nav>
-      <div className="grid gap-5 lg:max-w-3xl">
+      <div className="stagger grid gap-4 md:gap-5 lg:max-w-3xl">
         <Block id="profile" icon={User} title="الملف الشخصي" text="يظهر اسمك في التحية والتقارير والرسائل.">
-          <ActionForm action={saveProfile} schema="profile" resetOnSuccess={false} className="grid gap-4 sm:grid-cols-2">
+          <ActionForm action={saveProfile} schema="profile" resetOnSuccess={false} successToast className="grid gap-4 sm:grid-cols-2">
             <Field name="display_name" label="الاسم" required>
               <Input name="display_name" defaultValue={p?.display_name ?? ""} autoComplete="name" />
             </Field>
             <Field name="business_name" label="اسم النشاط">
               <Input name="business_name" defaultValue={p?.business_name ?? ""} placeholder="مثال: استوديو محمد" />
             </Field>
-            <Field name="monthly_goal" label="الهدف الشهري (ج.م)" hint="يظهر تقدّمك نحوه في الرئيسية.">
+            <Field name="monthly_goal" label="الهدف الشهري (ج.م)" hint="دخلك المستهدف كل شهر، ويظهر تقدّمك نحوه في الرئيسية." className="sm:col-span-2">
               <Input name="monthly_goal" inputMode="decimal" defaultValue={p?.monthly_goal ? String(p.monthly_goal) : ""} placeholder="٠" />
             </Field>
             <div className="flex items-end sm:col-span-2">
@@ -81,7 +81,7 @@ export default async function SettingsPage() {
 
         <Block id="security" icon={Shield} title="الأمان" text="كلمة المرور والتحقق بخطوتين. نرسل لك بريدًا عند أي تغيير.">
           <h3 className="mb-3 font-bold">تغيير كلمة المرور</h3>
-          <ActionForm action={changePassword} className="grid gap-4 sm:grid-cols-2">
+          <ActionForm action={changePassword} schema="changePassword" successToast className="grid gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <Field name="current" label="كلمة المرور الحالية" required>
                 <PasswordInput name="current" autoComplete="current-password" />

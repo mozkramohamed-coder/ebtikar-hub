@@ -1,115 +1,124 @@
 "use client";
 
-import { useOptimistic, useTransition } from "react";
 import Link from "next/link";
-import { Check, CircleDashed, Clock3, Eye, Pencil, Trash2 } from "lucide-react";
-import { deleteTask, setTaskStatus } from "@/app/actions";
+import { useOptimistic, useTransition } from "react";
+import { Check, CircleDashed, Clock3, Copy, EllipsisVertical, Eye, HandCoins, Pencil, Trash2 } from "lucide-react";
+import { setTaskStatus } from "@/app/actions";
 import { STATUS_COLORS, STATUS_LABELS, STATUS_ORDER, typeLabel } from "@/lib/constants";
 import { diffDays, fmtDate, fmtNum } from "@/lib/format";
+import { count } from "@/lib/plural";
 import type { Task, TaskStatus } from "@/lib/types";
-import { Confirm, Drawer } from "./modal";
-import { TaskForm, type Opt } from "./forms/task-form";
+import { removeRow } from "./delete-button";
+import { openForm } from "./form-host";
+import { Menu, type MenuItem } from "./menu";
 import { toast } from "./toast";
 
-const ICON = { todo: CircleDashed, doing: Clock3, review: Eye, done: Check };
+export const STATUS_ICON = { todo: CircleDashed, doing: Clock3, review: Eye, done: Check };
+type Mini = Pick<Task, "id" | "status" | "completed_at">;
 
-/** زر الحالة: يتغير فورًا (تحديث متفائل) ويرجع لو فشل الحفظ */
-export function StatusButton({ task, compact = false }: { task: Pick<Task, "id" | "status">; compact?: boolean }) {
+/** يحفظ الحالة ويعرض «تراجع» يعيد الحالة وتاريخ التسليم كما كانا */
+export async function changeStatus(t: Mini, to: TaskStatus) {
+  const e = await setTaskStatus(t.id, to).catch(() => "تعذّر الاتصال. لم تتغير الحالة.");
+  if (e) return toast(e, "bad");
+  toast(to === "done" ? "تم تسليم المهمة" : `أصبحت المهمة: ${STATUS_LABELS[to]}`, "ok", {
+    label: "تراجع",
+    run: async () => {
+      const u = await setTaskStatus(t.id, t.status, t.completed_at).catch(() => "تعذّر التراجع.");
+      if (u) toast(u, "bad");
+    },
+  });
+}
+
+export function StatusMenu({ task }: { task: Mini }) {
   const [pending, start] = useTransition();
-  const [status, setOptimistic] = useOptimistic(task.status);
-  const next = (s: TaskStatus): TaskStatus => STATUS_ORDER[(STATUS_ORDER.indexOf(s) + 1) % STATUS_ORDER.length];
-  const Icon = ICON[status];
+  const [status, set] = useOptimistic(task.status);
+  const Icon = STATUS_ICON[status];
   return (
-    <button
-      type="button"
+    <Menu
+      label={`الحالة: ${STATUS_LABELS[status]}. اضغط للتغيير`}
       disabled={pending}
-      onClick={() =>
-        start(async () => {
-          const to = next(status);
-          setOptimistic(to);
-          const err = await setTaskStatus(task.id, to);
-          if (err) toast(err, "bad");
-          else if (to === "done") toast("تم التسليم ✓");
-        })
-      }
-      className={`badge cursor-pointer transition hover:ring-2 hover:ring-b-200 disabled:cursor-wait ${STATUS_COLORS[status]} ${compact ? "" : "h-7 px-3"}`}
-      title="اضغط لنقل المهمة للحالة التالية"
-      aria-label={`الحالة: ${STATUS_LABELS[status]}. اضغط للتغيير`}
+      className={`badge h-8 px-3 transition-[background-color,color,box-shadow,scale] duration-200 hover:ring-2 hover:ring-b-200 active:scale-95 ${STATUS_COLORS[status]}`}
+      items={STATUS_ORDER.map((s) => ({
+        label: STATUS_LABELS[s],
+        icon: STATUS_ICON[s],
+        active: s === status,
+        onSelect: () => {
+          if (s === status) return;
+          start(async () => {
+            set(s);
+            await changeStatus(task, s);
+          });
+        },
+      }))}
     >
-      <Icon className="size-3.5" aria-hidden />
+      <Icon key={status} className="size-3.5 animate-pop" aria-hidden />
       {STATUS_LABELS[status]}
-    </button>
+    </Menu>
   );
 }
 
-export function TaskRow({
-  task,
-  clientName,
-  remaining,
-  today,
-  packageName,
-  opts,
-  showClient = true,
-}: {
-  task: Task;
-  clientName: string;
-  remaining: number;
-  today: string;
-  packageName?: string;
-  opts: { clients: Opt[]; packages: Opt[]; types: string[] };
-  showClient?: boolean;
-}) {
-  const late = task.due_date && task.status !== "done" ? diffDays(task.due_date, today) : null;
+export function taskMenu(task: Task, remaining: number): MenuItem[] {
+  return [
+    { label: "تعديل", icon: Pencil, onSelect: () => openForm({ kind: "task", item: task }) },
+    { label: "تكرار المهمة", icon: Copy, onSelect: () => openForm({ kind: "task", item: task, copy: true }) },
+    ...(remaining > 0 ? [{ label: "تسجيل الدفع", icon: HandCoins, onSelect: () => openForm({ kind: "payment", defaults: { client: task.client_id, target: task.id, amount: remaining } }) }] : []),
+    {
+      label: "حذف",
+      icon: Trash2,
+      danger: true,
+      onSelect: () => removeRow("task", task.id, { title: "حذف المهمة؟", text: `ستُحذف «${task.title}» نهائيًا. الدفعات المرتبطة بها تبقى وتتحول إلى دفعات عامة.` }),
+    },
+  ];
+}
+
+export function DueLabel({ task, today }: { task: Pick<Task, "due_date" | "status">; today: string }) {
+  if (!task.due_date) return null;
+  const n = task.status !== "done" ? diffDays(task.due_date, today) : null;
+  if (n !== null && n < 0) return <span className="font-semibold text-bad-ink">متأخرة {count(-n, "day")}</span>;
+  if (n === 0) return <span className="font-semibold text-warn-ink">اليوم</span>;
+  if (n === 1) return <span className="font-semibold text-ink-2">غدًا</span>;
+  return <span>{fmtDate(task.due_date)}</span>;
+}
+
+export function TaskRow({ task, clientName, remaining, today, packageName, showClient = true }: { task: Task; clientName: string; remaining: number; today: string; packageName?: string; showClient?: boolean }) {
+  const done = task.status === "done";
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 transition hover:bg-page/60">
-      <div className="min-w-0 flex-1 basis-60">
-        <p className={`truncate font-semibold ${task.status === "done" ? "text-ink-3 line-through decoration-1" : ""}`}>{task.title}</p>
-        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-ink-3">
-          {showClient && (
-            <Link href={`/clients/${task.client_id}`} className="font-semibold text-ink-2 hover:text-b-700">
-              {clientName}
-            </Link>
-          )}
-          <span>{typeLabel(task.type)}</span>
-          {packageName && <span className="text-b-700">ضمن «{packageName}»</span>}
-          {task.due_date && (
-            <span className={late !== null && late < 0 ? "font-semibold text-bad-ink" : late === 0 ? "font-semibold text-warn-ink" : ""}>
-              {late !== null && late < 0 ? `متأخرة ${fmtNum(-late)} يوم` : late === 0 ? "اليوم" : fmtDate(task.due_date)}
-            </span>
-          )}
-        </p>
-      </div>
-      {!task.package_id && task.price > 0 && (
-        <div className="num w-28 text-end text-sm">
-          <span className="font-bold">{fmtNum(task.price)}</span>
-          {remaining > 0 ? <span className="block text-xs text-warn-ink">متبقٍ {fmtNum(remaining)}</span> : <span className="block text-xs text-ok-ink">مدفوعة</span>}
+    <div className="collapsible" data-row={task.id}>
+      <div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 px-4 py-3.5 transition-colors hover:bg-page/70 md:grid-cols-[minmax(0,1fr)_104px_128px_40px] md:gap-x-4 md:px-5">
+          <div className="order-1 min-w-0">
+            <button type="button" onClick={() => openForm({ kind: "task", item: task })} className={`block max-w-full text-start font-semibold break-words transition-colors hover:text-b-700 md:truncate ${done ? "text-ink-3 line-through decoration-1" : ""}`}>
+              {task.title}
+            </button>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-[13px] text-ink-3">
+              {showClient && (
+                <Link href={`/clients/${task.client_id}`} className="max-w-full truncate font-semibold text-ink-2 hover:text-b-700">
+                  {clientName}
+                </Link>
+              )}
+              <span>{typeLabel(task.type)}</span>
+              {packageName && <span className="text-b-700">ضمن «{packageName}»</span>}
+              <DueLabel task={task} today={today} />
+            </p>
+            {task.notes && <p className="mt-1 truncate text-[13px] text-ink-3">{task.notes}</p>}
+          </div>
+          <div className="order-2 -me-2 self-start md:order-4 md:me-0 md:self-center">
+            <Menu label={`خيارات ${task.title}`} items={taskMenu(task, remaining)}>
+              <EllipsisVertical className="size-[18px]" />
+            </Menu>
+          </div>
+          <div className="order-3 md:order-3 md:justify-self-start">
+            <StatusMenu task={task} />
+          </div>
+          <div className="num order-4 text-end text-sm leading-5 md:order-2">
+            {!task.package_id && task.price > 0 && (
+              <>
+                <span className="block font-bold">{fmtNum(task.price, 2)}</span>
+                {remaining > 0 ? remaining < task.price ? <span className="block text-xs text-warn-ink">متبقٍ {fmtNum(remaining, 2)}</span> : <span className="block text-xs text-warn-ink">لم تُدفع</span> : <span className="block text-xs text-ok-ink">مدفوعة</span>}
+              </>
+            )}
+          </div>
         </div>
-      )}
-      <StatusButton task={task} />
-      <div className="flex items-center gap-1">
-        <Drawer
-          title="تعديل المهمة"
-          trigger={(open) => (
-            <button onClick={open} className="grid size-9 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label="تعديل المهمة">
-              <Pencil className="size-4" />
-            </button>
-          )}
-        >
-          {(close) => <TaskForm {...opts} task={task} onDone={close} />}
-        </Drawer>
-        <Confirm
-          title="حذف المهمة؟"
-          text={`سيتم حذف «${task.title}» نهائيًا. الدفعات المرتبطة بها تبقى وتتحول لدفعات عامة.`}
-          onConfirm={async () => {
-            const e = await deleteTask(task.id);
-            toast(e ?? "تم حذف المهمة", e ? "bad" : "ok");
-          }}
-          trigger={(open) => (
-            <button onClick={open} className="grid size-9 place-items-center rounded-lg text-ink-3 hover:bg-bad-bg hover:text-bad-ink" aria-label="حذف المهمة">
-              <Trash2 className="size-4" />
-            </button>
-          )}
-        />
       </div>
     </div>
   );

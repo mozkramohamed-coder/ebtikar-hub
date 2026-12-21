@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validDate } from "./format";
 
 /** يحوّل الأرقام العربية/الفارسية إلى إنجليزية فقط */
 export function toLatinDigits(s: string): string {
@@ -24,11 +25,14 @@ export function normPhone(raw: string): string | null {
   return null;
 }
 
+/** رسالة «مطلوب» بالمذكر والمؤنث */
+const req = (label: string) => `${label} ${/ة$|^قيمة|^كلمة/.test(label.split(" ")[0]) ? "مطلوبة" : "مطلوب"}`;
+
 const text = (label: string, max: number) =>
   z
-    .string({ error: `${label} مطلوب` })
+    .string({ error: req(label) })
     .transform(clean)
-    .pipe(z.string().min(1, `${label} مطلوب`).max(max, `${label} يجب ألا يتجاوز ${max} حرفًا`));
+    .pipe(z.string().min(1, req(label)).max(max, `${label} يجب ألا يتجاوز ${max} حرفًا`));
 
 const optText = (label: string, max: number) =>
   z
@@ -43,7 +47,7 @@ const amount = (label: string, { min = 0, required = true } = {}) =>
     .string()
     .optional()
     .transform((v) => normDigits(v ?? ""))
-    .refine((v) => !required || v !== "", `${label} مطلوب`)
+    .refine((v) => !required || v !== "", req(label))
     .refine((v) => v === "" || /^\d+(\.\d{1,2})?$/.test(v), `${label} يجب أن يكون رقمًا صحيحًا (حتى منزلتين عشريتين)`)
     .transform((v) => (v === "" ? 0 : Number(v)))
     .refine((n) => n >= min, min > 0 ? `${label} يجب أن يكون أكبر من صفر` : `${label} لا يمكن أن يكون سالبًا`)
@@ -54,8 +58,8 @@ const date = (label: string, required = false) =>
     .string()
     .optional()
     .transform((v) => (v ?? "").trim())
-    .refine((v) => !required || v !== "", `${label} مطلوب`)
-    .refine((v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))), `${label} غير صحيح`)
+    .refine((v) => !required || v !== "", req(label))
+    .refine((v) => v === "" || validDate(v), `${label} غير صحيح`)
     .transform((v) => v || null);
 
 const uuid = (label: string) => z.string().uuid(`اختر ${label}`);
@@ -101,6 +105,10 @@ export const registerSchema = z
 
 export const resetSchema = z
   .object({ password: PASSWORD, confirm: z.string() })
+  .refine((v) => v.password === v.confirm, { path: ["confirm"], message: "كلمتا المرور غير متطابقتين" });
+
+export const changePasswordSchema = z
+  .object({ current: z.string().min(1, "اكتب كلمة المرور الحالية"), password: PASSWORD, confirm: z.string() })
   .refine((v) => v.password === v.confirm, { path: ["confirm"], message: "كلمتا المرور غير متطابقتين" });
 
 export const clientSchema = z
@@ -205,6 +213,7 @@ export const SCHEMAS = {
   login: loginSchema,
   register: registerSchema,
   reset: resetSchema,
+  changePassword: changePasswordSchema,
   forgot: z.object({ email: EMAIL }),
   client: clientSchema,
   task: taskSchema,

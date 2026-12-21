@@ -4,7 +4,7 @@ export default function Loading() {
   return (
     <SkeletonPage>
       <SkeletonStats />
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_380px]">
+      <div className="mt-5 grid items-start gap-5 md:mt-6 md:gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <SkeletonRows rows={5} />
         <div className="space-y-6">
           <div className="card p-5">

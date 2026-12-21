@@ -1,28 +1,33 @@
 import type { Data } from "./data";
 import { clientLedger, PKG_PREFIX } from "./balance";
-import { addMonths, fmtMonth, fmtMonthShort, monthEnd, monthOf, toCairoDate } from "./format";
+import { addDays, addMonths, diffDays, fmtMonth, fmtMonthShort, monthEnd, monthOf, shiftMonths, toCairoDate, validDate } from "./format";
 import type { Client, Method, Package, Payment, Task, TaskType } from "./types";
+
+export const PERIODS = ["this_month", "last_month", "last_3", "this_year", "all", "custom"] as const;
+export type Period = (typeof PERIODS)[number];
 
 export interface ReportParams {
   type: "all" | "client";
   client?: string;
-  period: "this_month" | "last_month" | "this_year" | "all" | "custom";
+  period: Period;
   from?: string;
   to?: string;
   view: "both" | "work" | "money";
 }
 
+/** يقرأ الرابط ويصلح غير المنطقي: تاريخ غير موجود يُتجاهل، و«من» بعد «إلى» يُبدَّلان */
 export function parseParams(sp: Record<string, string | string[] | undefined>): ReportParams {
   const g = (k: string) => (Array.isArray(sp[k]) ? sp[k]![0] : (sp[k] as string | undefined));
-  const period = (["this_month", "last_month", "this_year", "all", "custom"].includes(g("period") ?? "")
-    ? g("period")
-    : "this_month") as ReportParams["period"];
-  const view = (["both", "work", "money"].includes(g("view") ?? "") ? g("view") : "both") as ReportParams["view"];
-  const type = g("type") === "client" && g("client") ? "client" : "all";
-  return { type, client: g("client") || undefined, period, from: g("from") || undefined, to: g("to") || undefined, view };
+  const period = PERIODS.includes(g("period") as Period) ? (g("period") as Period) : "this_month";
+  const view = g("view") === "work" || g("view") === "money" ? (g("view") as "work" | "money") : "both";
+  const client = g("client") || undefined;
+  let from = validDate(g("from")) ? g("from") : undefined;
+  let to = validDate(g("to")) ? g("to") : undefined;
+  if (from && to && from > to) [from, to] = [to, from];
+  return { type: client ? "client" : "all", client, period, from, to, view };
 }
 
-export function resolveRange(p: ReportParams, today: string) {
+export function resolveRange(p: ReportParams, today: string): { from: string | null; to: string | null; label: string } {
   const ym = monthOf(today);
   switch (p.period) {
     case "this_month":
@@ -31,12 +36,41 @@ export function resolveRange(p: ReportParams, today: string) {
       const lm = addMonths(ym, -1);
       return { from: `${lm}-01`, to: monthEnd(lm), label: "الشهر الماضي" };
     }
+    case "last_3":
+      return { from: `${addMonths(ym, -2)}-01`, to: monthEnd(ym), label: "آخر ٣ أشهر" };
     case "this_year":
       return { from: `${today.slice(0, 4)}-01-01`, to: `${today.slice(0, 4)}-12-31`, label: "هذا العام" };
     case "custom":
       return { from: p.from ?? null, to: p.to ?? null, label: "فترة مخصصة" };
     default:
       return { from: null, to: null, label: "كل الفترات" };
+  }
+}
+
+/**
+ * الفترة المقابلة للمقارنة. الفترة الجارية تُقارن بالأيام نفسها فقط (١–٢١ ديسمبر مع ١–٢١ نوفمبر)،
+ * وإلا بدا كل شهر جارٍ أسوأ من الذي قبله.
+ */
+export function previousRange(p: ReportParams, today: string): { from: string; to: string; note: string } | null {
+  const r = resolveRange(p, today);
+  if (!r.from || !r.to) return null;
+  const to = r.to > today ? today : r.to;
+  if (to < r.from) return null;
+  switch (p.period) {
+    case "this_month":
+      return { from: shiftMonths(r.from, -1), to: shiftMonths(to, -1), note: "عن الأيام نفسها من الشهر الماضي" };
+    case "last_month": {
+      const m = addMonths(monthOf(r.from), -1);
+      return { from: `${m}-01`, to: monthEnd(m), note: "عن الشهر الذي قبله" };
+    }
+    case "last_3":
+      return { from: shiftMonths(r.from, -3), to: shiftMonths(to, -3), note: "عن ٣ أشهر قبلها" };
+    case "this_year":
+      return { from: shiftMonths(r.from, -12), to: shiftMonths(to, -12), note: "عن الفترة نفسها من العام الماضي" };
+    default: {
+      const days = diffDays(to, r.from) + 1;
+      return { from: addDays(r.from, -days), to: addDays(r.from, -1), note: "عن المدة نفسها قبلها" };
+    }
   }
 }
 
@@ -62,6 +96,8 @@ export interface MonthRow {
   deliveredCount: number;
   delivered: number;
   collected: number;
+  expenses: number;
+  net: number;
   /** الشهر الحالي (لسه ماخلصش) */
   partial: boolean;
 }
@@ -69,8 +105,11 @@ export interface MonthRow {
 /** نوع وهمي للباكدجات في تقسيم "حسب النوع" */
 export const PACKAGE_TYPE = "package";
 
-export function buildReport(d: Data, p: ReportParams) {
-  const range = { ...resolveRange(p, d.today) };
+export function buildReport(d: Data, params: ReportParams) {
+  // عميل محذوف أو رابط قديم: نعرض التقرير الإجمالي بدل صفحة فارغة
+  const p: ReportParams = params.type === "client" && !d.clientMap.has(params.client!) ? { ...params, type: "all", client: undefined } : params;
+  const range = resolveRange(p, d.today);
+  const prevRange = previousRange(p, d.today);
   const clients: Client[] = p.type === "client" ? d.clients.filter((c) => c.id === p.client) : d.clients;
   const ids = new Set(clients.map((c) => c.id));
   const tasks = d.tasks.filter((t) => ids.has(t.client_id));
@@ -100,13 +139,34 @@ export function buildReport(d: Data, p: ReportParams) {
   const deliveredWork = workItems.filter((w) => w.completed && inRange(w.completed, range));
   const periodPayments = payments.filter((x) => inRange(x.paid_at, range)).sort((a, b) => b.paid_at.localeCompare(a.paid_at));
 
-  let deliveredUnpaid = 0;
-  for (const c of clients) {
-    const l = d.ledgers.get(c.id);
-    if (!l) continue;
-    for (const t of tasks) if (t.client_id === c.id && t.status === "done") deliveredUnpaid += l.taskRemaining.get(t.id) ?? 0;
-    for (const k of packages) if (k.client_id === c.id && k.status === "done") deliveredUnpaid += l.taskRemaining.get(`${PKG_PREFIX}${k.id}`) ?? 0;
-  }
+  // المصروفات على مستوى العمل كله، فلا تُنسب لعميل بعينه
+  const expenses = p.type === "all" ? d.expenses : [];
+  const periodExpenses = expenses.filter((e) => inRange(e.spent_at, range));
+  const spent = sum(periodExpenses.map((e) => e.amount));
+  const collected = sum(periodPayments.map((x) => x.amount));
+  const previous = prevRange && {
+    note: prevRange.note,
+    collected: sum(payments.filter((x) => inRange(x.paid_at, prevRange)).map((x) => x.amount)),
+    expenses: sum(expenses.filter((x) => inRange(x.spent_at, prevRange)).map((x) => x.amount)),
+    delivered: sum(workItems.filter((w) => w.completed && inRange(w.completed, prevRange)).map((w) => w.price)),
+  };
+
+  // قيمة الساعة: من المهام المسلَّمة التي سُجّلت ساعاتها ولها سعر مستقل
+  const timed = deliveredTasks.filter((t) => t.hours > 0 && t.price > 0 && !t.package_id);
+  const hours = sum(timed.map((t) => t.hours));
+  const hourly = { hours, tasks: timed.length, rate: hours ? sum([sum(timed.map((t) => t.price)) / hours]) : 0 };
+
+  // أعمار المستحقات الآن: كم مضى على تسليم ما لم يُدفع
+  const aging = { d30: 0, d60: 0, d90: 0, older: 0, open: 0 };
+  const age = (amount: number, done: string | null) => {
+    if (amount <= 0) return;
+    const n = done ? diffDays(d.today, done) : null;
+    aging[n === null ? "open" : n <= 30 ? "d30" : n <= 60 ? "d60" : n <= 90 ? "d90" : "older"] += amount;
+  };
+  for (const t of tasks) if (!t.package_id) age(d.ledgers.get(t.client_id)?.taskRemaining.get(t.id) ?? 0, t.status === "done" ? (completed(t) ?? created(t)) : null);
+  for (const k of packages) age(d.ledgers.get(k.client_id)?.taskRemaining.get(`${PKG_PREFIX}${k.id}`) ?? 0, k.status === "done" ? toCairoDate(k.completed_at ?? k.created_at) : null);
+
+  const deliveredUnpaid = aging.d30 + aging.d60 + aging.d90 + aging.older;
 
   const upTo = range.to;
   const totalWork = sum([
@@ -116,7 +176,10 @@ export function buildReport(d: Data, p: ReportParams) {
   const totalPaid = sum(payments.filter((x) => !upTo || x.paid_at <= upTo).map((x) => x.amount));
 
   const cur = monthOf(d.today);
-  const monthStats = (m: string): MonthRow => ({
+  const monthStats = (m: string): MonthRow => {
+    const inM = sum(payments.filter((x) => monthOf(x.paid_at) === m).map((x) => x.amount));
+    const outM = sum(expenses.filter((x) => monthOf(x.spent_at) === m).map((x) => x.amount));
+    return {
     month: m,
     label: fmtMonthShort(m),
     fullLabel: fmtMonth(m),
@@ -124,12 +187,15 @@ export function buildReport(d: Data, p: ReportParams) {
     newValue: sum(workItems.filter((w) => monthOf(w.created) === m).map((w) => w.price)),
     deliveredCount: tasks.filter((t) => t.status === "done" && completed(t) && monthOf(completed(t)!) === m).length,
     delivered: sum(workItems.filter((w) => w.completed && monthOf(w.completed) === m).map((w) => w.price)),
-    collected: sum(payments.filter((x) => monthOf(x.paid_at) === m).map((x) => x.amount)),
+    collected: inM,
+    expenses: outM,
+    net: sum([inM, -outM]),
     partial: m === cur,
-  });
+    };
+  };
 
   // شهور الفترة: من أول شهر فيه نشاط لحد الشهر الحالي (من غير شهور في المستقبل)
-  const activity = [...tasks.map((t) => monthOf(created(t))), ...packages.map((k) => monthOf(toCairoDate(k.created_at))), ...payments.map((x) => monthOf(x.paid_at))].sort();
+  const activity = [...tasks.map((t) => monthOf(created(t))), ...packages.map((k) => monthOf(toCairoDate(k.created_at))), ...payments.map((x) => monthOf(x.paid_at)), ...expenses.map((x) => monthOf(x.spent_at))].sort();
   const firstActive = activity[0] ?? cur;
   const startM = range.from && monthOf(range.from) > firstActive ? monthOf(range.from) : firstActive;
   const endM = range.to && monthOf(range.to) < cur ? monthOf(range.to) : cur;
@@ -154,7 +220,7 @@ export function buildReport(d: Data, p: ReportParams) {
     bestMonth: best && best.collected > 0 ? best : null,
   };
 
-  // الرسم: شهور الفترة لو أكتر من شهر (آخر 12)، وإلا آخر ٦ شهور
+  // الرسم: شهور الفترة لو أكتر من شهر (آخر 12)، وإلا آخر ٦ أشهر
   const chart = monthly.length >= 2 ? monthly.slice(-12) : Array.from({ length: 6 }, (_, i) => monthStats(addMonths(cur, i - 5)));
 
   const byType = [...new Set(deliveredWork.map((w) => w.type))]
@@ -218,7 +284,12 @@ export function buildReport(d: Data, p: ReportParams) {
   }
 
   return {
+    params: p,
     range,
+    previous,
+    aging: { ...aging, total: sum([deliveredUnpaid, aging.open]) },
+    hourly,
+    periodExpenses,
     clients,
     work: {
       newCount: newTasks.length,
@@ -229,7 +300,9 @@ export function buildReport(d: Data, p: ReportParams) {
       deliveredUnpaid: sum([deliveredUnpaid]),
     },
     money: {
-      collected: sum(periodPayments.map((x) => x.amount)),
+      collected,
+      expenses: spent,
+      net: sum([collected, -spent]),
       totalWork,
       totalPaid,
       balance: Math.round((totalWork - totalPaid) * 100) / 100,

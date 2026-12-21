@@ -4,7 +4,10 @@ export default function Loading() {
   return (
     <SkeletonPage>
       <SkeletonStats />
-      <SkeletonRows rows={6} className="mt-6" />
+      <div className="mt-6 grid items-start gap-5 md:gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <SkeletonRows rows={6} />
+        <SkeletonRows rows={3} className="max-xl:order-first" />
+      </div>
     </SkeletonPage>
   );
 }

@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useActionState, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { useFormStatus } from "react-dom";
+import { unstable_rethrow } from "next/navigation";
+import { createContext, startTransition, useActionState, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { toast } from "./toast";
 import type { ActionState } from "@/app/actions";
 import { SCHEMAS, fieldErrors, formObject, type FieldErrors, type SchemaName } from "@/lib/validation";
 
@@ -11,13 +12,15 @@ interface FormCtx {
   values?: Record<string, string>;
   touch: (name: string) => void;
   stamp?: number;
+  pending: boolean;
 }
-const Ctx = createContext<FormCtx>({ errors: {}, touch: () => {} });
+const Ctx = createContext<FormCtx>({ errors: {}, touch: () => {}, pending: false });
 
 /**
  * نموذج يُرسل لـ Server Action مع تحقق فوري على الجهاز بنفس قواعد الخادم:
  * - يظهر الخطأ عند مغادرة الحقل، ويُعاد فحصه أثناء الكتابة.
  * - عند الإرسال يُفحص كل شيء؛ والخادم يعيد الفحص دائمًا.
+ * - لو انقطع الاتصال تبقى البيانات المكتوبة كما هي مع رسالة واضحة.
  */
 export function ActionForm({
   action,
@@ -25,7 +28,8 @@ export function ActionForm({
   children,
   className,
   onSuccess,
-  resetOnSuccess = true,
+  resetOnSuccess,
+  successToast = false,
   id,
 }: {
   action: (s: ActionState, fd: FormData) => Promise<ActionState>;
@@ -34,9 +38,19 @@ export function ActionForm({
   className?: string;
   onSuccess?: (s: ActionState) => void;
   resetOnSuccess?: boolean;
+  /** يعرض رسالة النجاح عائمة بدل إضافتها أعلى النموذج */
+  successToast?: boolean;
   id?: string;
 }) {
-  const [state, formAction] = useActionState(action, {});
+  const reset = resetOnSuccess ?? !onSuccess; // النافذة التي ستُغلق لا تُفرَّغ أمام المستخدم
+  const [state, formAction, pending] = useActionState(async (prev: ActionState, fd: FormData): Promise<ActionState> => {
+    try {
+      return await action(prev, fd);
+    } catch (e) {
+      unstable_rethrow(e); // التحويل لصفحة أخرى ليس خطأ
+      return { ok: false, message: "تعذّر الاتصال بالخادم. بياناتك ما زالت هنا؛ تحقق من الشبكة ثم أعد المحاولة." };
+    }
+  }, {});
   const [local, setLocal] = useState<FieldErrors>({});
   const [server, setServer] = useState<FieldErrors>({});
   const touched = useRef(new Set<string>());
@@ -54,10 +68,11 @@ export function ActionForm({
 
   useEffect(() => {
     if (state.ok && state.stamp) {
-      if (resetOnSuccess) ref.current?.reset();
+      if (reset) ref.current?.reset();
       touched.current.clear();
       setLocal({});
       setServer({});
+      if (successToast) toast(state.message ?? "تم الحفظ");
       onSuccess?.(state);
     } else {
       setServer(state.errors ?? {});
@@ -77,7 +92,7 @@ export function ActionForm({
     });
 
   return (
-    <Ctx.Provider value={{ errors, values: state.ok ? undefined : state.values, touch: (n) => (touched.current.add(n), check()), stamp: state.stamp }}>
+    <Ctx.Provider value={{ errors, values: state.ok ? undefined : state.values, touch: (n) => (touched.current.add(n), check()), stamp: state.stamp, pending }}>
       <form
         id={id}
         ref={ref}
@@ -98,17 +113,22 @@ export function ActionForm({
           if (touched.current.has(n)) check();
         }}
         onSubmit={(e) => {
+          e.preventDefault(); // الإرسال يدوي: يمنع React من تفريغ الحقول إذا رفض الخادم
+          if (pending) return;
           const errs = check(true);
           if (Object.keys(errs).length) {
-            e.preventDefault();
             for (const k of Object.keys(errs)) touched.current.add(k);
             const first = ref.current?.querySelector<HTMLElement>(`[name="${Object.keys(errs)[0]}"]`);
             first?.focus();
+            first?.scrollIntoView({ block: "center", behavior: "smooth" });
+            return;
           }
+          const fd = new FormData(e.currentTarget);
+          startTransition(() => formAction(fd));
         }}
       >
-        {state.message && !state.ok && <Alert tone="bad">{state.message}</Alert>}
-        {state.message && state.ok && <Alert tone="ok">{state.message}</Alert>}
+        {state.message && !state.ok && !pending && <Alert tone="bad">{state.message}</Alert>}
+        {state.message && state.ok && !onSuccess && !successToast && <Alert tone="ok">{state.message}</Alert>}
         {children}
       </form>
     </Ctx.Provider>
@@ -121,7 +141,7 @@ export function Alert({ tone, children }: { tone: "ok" | "bad" | "info"; childre
   const cls = tone === "ok" ? "bg-ok-bg text-ok-ink" : tone === "bad" ? "bg-bad-bg text-bad-ink" : "bg-b-50 text-b-800";
   const Icon = tone === "ok" ? CheckCircle2 : AlertCircle;
   return (
-    <div role={tone === "bad" ? "alert" : "status"} className={`mb-4 flex items-start gap-2 rounded-xl px-3.5 py-3 text-sm leading-6 ${cls}`}>
+    <div role={tone === "bad" ? "alert" : "status"} className={`mb-4 flex items-start gap-2 rounded-xl px-3.5 animate-rise py-3 text-sm leading-6 ${cls}`}>
       <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
       <div>{children}</div>
     </div>
@@ -148,13 +168,13 @@ export function Field({
   const err = errors[name]?.trim();
   return (
     <div className={className}>
-      <label htmlFor={`f-${name}`} className="mb-1.5 block text-sm font-semibold text-ink">
+      {label && <label htmlFor={`f-${name}`} className="mb-1.5 block text-sm font-semibold text-ink">
         {label}
         {required && <span className="ms-1 text-bad" aria-hidden>*</span>}
-      </label>
+      </label>}
       {children}
       {err ? (
-        <p id={`e-${name}`} className="mt-1.5 flex items-center gap-1 text-[13px] text-bad-ink">
+        <p id={`e-${name}`} role="alert" className="mt-1.5 flex items-center gap-1 text-[13px] text-bad-ink animate-fade">
           <AlertCircle className="size-3.5 shrink-0" aria-hidden />
           {err}
         </p>
@@ -214,7 +234,7 @@ export function Select({
       name={name}
       defaultValue={(values?.[name] ?? defaultValue) as string}
       aria-invalid={errors[name] ? true : undefined}
-      className="field-input pe-3"
+      className="field-input"
       {...rest}
     >
       {children}
@@ -223,7 +243,7 @@ export function Select({
 }
 
 export function Submit({ children, className = "btn btn-primary", pendingText = "جارٍ الحفظ…" }: { children: ReactNode; className?: string; pendingText?: string }) {
-  const { pending } = useFormStatus();
+  const { pending } = useFormCtx();
   return (
     <button type="submit" className={className} disabled={pending} aria-busy={pending}>
       {pending ? (

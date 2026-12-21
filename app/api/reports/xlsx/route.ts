@@ -3,14 +3,14 @@ import { buildReport, PACKAGE_TYPE, parseParams, type MonthRow, type StatementLi
 import { METHOD_LABELS, STATUS_LABELS, typeLabel } from "@/lib/constants";
 import { fmtDateFull, fmtMonth } from "@/lib/format";
 import { buildXlsx, tableSheet, xlsxResponse, type Cell, type Sheet } from "@/lib/xlsx";
-import type { Payment } from "@/lib/types";
+import type { Expense, Payment } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   const d = await getData();
-  const p = parseParams(Object.fromEntries(new URL(req.url).searchParams.entries()));
-  const r = buildReport(d, p);
+  const r = buildReport(d, parseParams(Object.fromEntries(new URL(req.url).searchParams.entries())));
+  const p = r.params;
   const showWork = p.view !== "money";
   const showMoney = p.view !== "work";
   const clientName = p.type === "client" ? r.clients[0]?.name ?? "عميل" : null;
@@ -35,11 +35,17 @@ export async function GET(req: Request) {
     summary.push(kv("قيمة المسلّم", r.work.deliveredValue));
     summary.push(kv("المهام المفتوحة حاليًا", r.work.openCount, false));
     summary.push(kv("مُسلَّم ولم يُدفع بعد (حاليًا)", r.work.deliveredUnpaid));
+    if (r.hourly.rate) summary.push(kv(`متوسط قيمة الساعة (من ${r.hourly.hours} ساعة مسجلة)`, r.hourly.rate));
     summary.push([]);
   }
   if (showMoney) {
     summary.push([{ v: "المالية", style: "header" }, { v: "", style: "header" }]);
     summary.push(kv("المحصّل في الفترة", r.money.collected));
+    if (!clientName) {
+      summary.push(kv("المصروفات في الفترة", r.money.expenses));
+      summary.push(kv("صافي الربح", r.money.net));
+    }
+    if (r.previous) summary.push(kv(`المحصّل للمقارنة (${r.previous.note})`, r.previous.collected));
     summary.push(kv("إجمالي قيمة العمل حتى نهاية الفترة", r.money.totalWork));
     summary.push(kv("إجمالي المدفوع حتى نهاية الفترة", r.money.totalPaid));
     summary.push(kv(r.money.balance < 0 ? "رصيد مقدّم" : "المتبقي", Math.abs(r.money.balance)));
@@ -62,6 +68,15 @@ export async function GET(req: Request) {
         style: "note",
       },
     ]);
+    if (r.aging.total > 0) {
+      summary.push([]);
+      summary.push([{ v: "أعمار المستحقات (حاليًا)", style: "header" }, { v: "", style: "header" }]);
+      summary.push(kv("سُلّم منذ ٣٠ يومًا أو أقل", r.aging.d30));
+      summary.push(kv("٣١ – ٦٠ يومًا", r.aging.d60));
+      summary.push(kv("٦١ – ٩٠ يومًا", r.aging.d90));
+      summary.push(kv("أكثر من ٩٠ يومًا", r.aging.older));
+      summary.push(kv("لم يُسلَّم بعد", r.aging.open));
+    }
     if (r.byMethod.length) {
       summary.push([]);
       summary.push([{ v: "المحصّل حسب طريقة الدفع", style: "header" }, { v: "", style: "header" }]);
@@ -75,12 +90,12 @@ export async function GET(req: Request) {
   }
   const sheets: Sheet[] = [{ name: "الملخص", rows: summary, widths: [42, 20] }];
 
-  // ---------- شهر بشهر ----------
+  // ---------- شهرًا بشهر ----------
   if (r.monthly.length) {
     sheets.push(
       tableSheet<MonthRow>(
-        "شهر بشهر",
-        ["شهر بشهر", subtitle],
+        "شهرًا بشهر",
+        ["شهرًا بشهر", subtitle],
         [
           { header: "الشهر", width: 18, value: (m) => m.fullLabel + (m.partial ? " (جارٍ)" : "") },
           { header: "مهام جديدة", width: 13, kind: "num", sum: true, value: (m) => m.newCount },
@@ -88,6 +103,12 @@ export async function GET(req: Request) {
           { header: "المسلَّم (عدد)", width: 13, kind: "num", sum: true, value: (m) => m.deliveredCount },
           { header: "قيمة المسلَّم", width: 16, kind: "money", sum: true, value: (m) => m.delivered },
           { header: "المحصّل", width: 15, kind: "money", sum: true, value: (m) => m.collected },
+          ...(clientName
+            ? []
+            : ([
+                { header: "المصروفات", width: 15, kind: "money", sum: true, value: (m: MonthRow) => m.expenses },
+                { header: "الصافي", width: 15, kind: "money", sum: true, value: (m: MonthRow) => m.net },
+              ] as const)),
         ],
         r.monthly,
       ),
@@ -154,8 +175,8 @@ export async function GET(req: Request) {
         [
           { header: "التاريخ", width: 13, kind: "date", value: (l) => l.date },
           { header: "البيان", width: 34, value: (l) => l.desc },
-          { header: "عليه", width: 13, kind: "money", sum: true, value: (l) => l.debit || null },
-          { header: "دائن", width: 13, kind: "money", sum: true, value: (l) => l.credit || null },
+          { header: "المستحق", width: 13, kind: "money", sum: true, value: (l) => l.debit || null },
+          { header: "المدفوع", width: 13, kind: "money", sum: true, value: (l) => l.credit || null },
           { header: "الرصيد", width: 14, kind: "money", value: (l) => l.balance },
         ],
         st.lines,
@@ -179,6 +200,22 @@ export async function GET(req: Request) {
           { header: "ملاحظة", width: 30, kind: "note", value: (x) => x.note },
         ],
         r.periodPayments,
+      ),
+    );
+  }
+  if (showMoney && r.periodExpenses.length) {
+    sheets.push(
+      tableSheet<Expense>(
+        "المصروفات",
+        ["المصروفات في الفترة", subtitle],
+        [
+          { header: "التاريخ", width: 13, kind: "date", value: (x) => x.spent_at },
+          { header: "البند", width: 28, value: (x) => x.title },
+          { header: "التصنيف", width: 20, value: (x) => x.category || "أخرى" },
+          { header: "ثابت شهريًا", width: 12, value: (x) => (x.monthly ? "نعم" : "") },
+          { header: "المبلغ", width: 14, kind: "money", sum: true, value: (x) => x.amount },
+        ],
+        r.periodExpenses,
       ),
     );
   }

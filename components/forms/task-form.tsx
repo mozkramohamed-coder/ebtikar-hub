@@ -6,32 +6,16 @@ import { ActionForm, Field, Input, Select, Submit, Textarea } from "../form";
 import { STATUS_LABELS, STATUS_ORDER, typeLabel } from "@/lib/constants";
 import { toast } from "../toast";
 import type { Task } from "@/lib/types";
+import { useApp } from "../app-context";
+import type { FormDefaults } from "../form-host";
 
-export interface Opt {
-  id: string;
-  name: string;
-  client_id?: string;
-}
-
-export function TaskForm({
-  clients,
-  packages,
-  types,
-  task,
-  defaultClient,
-  onDone,
-}: {
-  clients: Opt[];
-  packages: Opt[];
-  types: string[];
-  task?: Task;
-  defaultClient?: string;
-  onDone?: () => void;
-}) {
-  const [client, setClient] = useState(task?.client_id ?? defaultClient ?? "");
-  const [pkg, setPkg] = useState(task?.package_id ?? "");
+export function TaskForm({ task, copy = false, defaults, onDone }: { task?: Task; copy?: boolean; defaults?: FormDefaults; onDone?: () => void }) {
+  const { clients, packages, types } = useApp();
+  const editing = task && !copy;
+  const [client, setClient] = useState(task?.client_id ?? defaults?.client ?? "");
+  const [pkg, setPkg] = useState(task?.package_id ?? defaults?.pkg ?? "");
   const [customType, setCustomType] = useState(false);
-  const pkgs = packages.filter((k) => k.client_id === client);
+  const pkgs = packages.filter((k) => k.client_id === client && (!k.hidden || k.id === task?.package_id));
   return (
     <ActionForm
       action={saveTask}
@@ -42,14 +26,14 @@ export function TaskForm({
         onDone?.();
       }}
     >
-      {task && <input type="hidden" name="id" value={task.id} />}
+      {editing && <input type="hidden" name="id" value={task.id} />}
       <Field name="title" label="عنوان المهمة" required>
         <Input name="title" defaultValue={task?.title} placeholder="مثال: تصميم ٤ منشورات لشهر يناير" autoFocus />
       </Field>
       <Field name="client_id" label="العميل" required>
         <Select name="client_id" defaultValue={client} onChange={(e) => (setClient(e.target.value), setPkg(""))}>
           <option value="">اختر العميل</option>
-          {clients.map((c) => (
+          {clients.filter((c) => !c.hidden || c.id === task?.client_id).map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
@@ -90,7 +74,7 @@ export function TaskForm({
           )}
         </Field>
         <Field name="status" label="الحالة">
-          <Select name="status" defaultValue={task?.status ?? "todo"}>
+          <Select name="status" defaultValue={copy ? "todo" : (task?.status ?? "todo")}>
             {STATUS_ORDER.map((s) => (
               <option key={s} value={s}>
                 {STATUS_LABELS[s]}
@@ -104,17 +88,17 @@ export function TaskForm({
           <Input name="price" inputMode="decimal" defaultValue={task?.price ? String(task.price) : ""} placeholder="٠" disabled={!!pkg} dir="ltr" className="field-input text-right" />
         </Field>
         <Field name="due_date" label="الموعد النهائي">
-          <Input name="due_date" type="date" defaultValue={task?.due_date ?? ""} />
+          <Input name="due_date" type="date" defaultValue={copy ? "" : (task?.due_date ?? defaults?.date ?? "")} />
         </Field>
       </div>
-      <Field name="hours" label="الساعات المتوقعة" hint="اختياري، يفيد في حساب قيمة ساعتك.">
+      <Field name="hours" label="الساعات المتوقعة" hint="اختياري. يُحسب منه متوسط قيمة ساعتك في التقارير.">
         <Input name="hours" inputMode="decimal" defaultValue={task?.hours ? String(task.hours) : ""} placeholder="٠" dir="ltr" className="field-input text-right" />
       </Field>
       <Field name="notes" label="ملاحظات">
         <Textarea name="notes" defaultValue={task?.notes ?? ""} placeholder="تفاصيل، روابط، ملاحظات العميل…" />
       </Field>
-      <div className="sticky bottom-0 -mx-5 border-t border-line bg-surface px-5 pt-4">
-        <Submit className="btn btn-primary w-full">{task ? "حفظ التعديلات" : "إضافة المهمة"}</Submit>
+      <div className="sheet-footer">
+        <Submit className="btn btn-primary w-full">{editing ? "حفظ التعديلات" : "إضافة المهمة"}</Submit>
       </div>
     </ActionForm>
   );

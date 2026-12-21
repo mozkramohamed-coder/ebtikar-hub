@@ -26,7 +26,17 @@ export default function RegisterPage() {
         <Field name="terms" label="">
           <label className="-mt-2 flex items-start gap-2.5 text-sm text-ink-2">
             <input type="checkbox" name="terms" className="mt-1 size-4 accent-b-600" />
-            <span>أوافق على شروط الاستخدام وسياسة الخصوصية.</span>
+            <span>
+              أوافق على{" "}
+              <Link href="/terms" target="_blank" className="link">
+                شروط الاستخدام
+              </Link>{" "}
+              و
+              <Link href="/privacy" target="_blank" className="link">
+                سياسة الخصوصية
+              </Link>
+              .
+            </span>
           </label>
         </Field>
         <Submit className="btn btn-primary h-12 w-full" pendingText="جارٍ إنشاء الحساب…">

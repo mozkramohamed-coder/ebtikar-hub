@@ -4,7 +4,7 @@ export default function Loading() {
   return (
     <div role="status" aria-busy="true" aria-label="جارٍ التحميل">
       <Skeleton className="mb-4 h-5 w-20" />
-      <div className="card mb-6 flex items-center gap-4 p-5">
+      <div className="card mb-3 flex md:mb-4 items-center gap-4 p-5">
         <Skeleton className="size-14" rounded="rounded-full" />
         <div className="flex-1">
           <Skeleton className="h-7 w-48" />
@@ -12,7 +12,7 @@ export default function Loading() {
         </div>
       </div>
       <SkeletonStats />
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_400px]">
+      <div className="mt-6 grid gap-6 items-start xl:grid-cols-[minmax(0,1fr)_380px]">
         <SkeletonRows rows={6} />
         <SkeletonRows rows={4} />
       </div>

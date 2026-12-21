@@ -2,7 +2,9 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { cronAuthorized, unauthorized } from "@/lib/cron-auth";
 import { notify } from "@/lib/notify";
 import { clientLedger } from "@/lib/balance";
-import { addDays, cairoToIso, fmtNum, fmtTime, money, todayCairo } from "@/lib/format";
+import { addDays, cairoToIso, fmtTime, money, todayCairo } from "@/lib/format";
+import { count } from "@/lib/plural";
+import { fetchAll } from "@/lib/fetch-all";
 import type { Package, Payment, Task } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -37,14 +39,17 @@ export async function GET(req: Request) {
 
   const dayStart = cairoToIso(today, "00:00");
   const dayEnd = cairoToIso(addDays(today, 1), "00:00");
+  type Row = Record<string, unknown> & { id: string; owner_id: string };
+  type Appt = { id: string; owner_id: string; title: string; starts_at: string };
+  type Cl = { id: string; owner_id: string; name: string; billing_type: string; archived: boolean };
   const [tasks, appts, clients, payments, packages] = await Promise.all([
-    db.from("tasks").select("owner_id, id, client_id, package_id, title, status, price, due_date, created_at").in("owner_id", ids),
-    db.from("appointments").select("owner_id, id, title, starts_at").in("owner_id", ids).gte("starts_at", dayStart).lt("starts_at", dayEnd).order("starts_at"),
-    db.from("clients").select("owner_id, id, name, billing_type, archived").in("owner_id", ids),
-    db.from("payments").select("owner_id, id, client_id, task_id, package_id, amount, created_at").in("owner_id", ids),
-    db.from("packages").select("owner_id, id, client_id, price, status, created_at").in("owner_id", ids),
+    fetchAll<Row>((a, b) => db.from("tasks").select("owner_id, id, client_id, package_id, title, status, price, due_date, created_at").in("owner_id", ids).order("id").range(a, b)),
+    fetchAll<Appt>((a, b) => db.from("appointments").select("owner_id, id, title, starts_at").in("owner_id", ids).gte("starts_at", dayStart).lt("starts_at", dayEnd).order("starts_at").order("id").range(a, b)),
+    fetchAll<Cl>((a, b) => db.from("clients").select("owner_id, id, name, billing_type, archived").in("owner_id", ids).order("id").range(a, b)),
+    fetchAll<Row>((a, b) => db.from("payments").select("owner_id, id, client_id, task_id, package_id, amount, created_at").in("owner_id", ids).order("id").range(a, b)),
+    fetchAll<Row>((a, b) => db.from("packages").select("owner_id, id, client_id, price, status, created_at").in("owner_id", ids).order("id").range(a, b)),
   ]);
-  const T = group(tasks.data), A = group(appts.data), C = group(clients.data), P = group(payments.data), K = group(packages.data);
+  const T = group(tasks), A = group(appts), C = group(clients), P = group(payments), K = group(packages);
   const firstOfMonth = today.endsWith("-01");
   let sent = 0;
 
@@ -67,16 +72,16 @@ export async function GET(req: Request) {
         ).remaining;
 
       const parts = [
-        overdue.length && `${fmtNum(overdue.length)} مهمة متأخرة`,
-        dueToday.length && `${fmtNum(dueToday.length)} مستحقة اليوم`,
-        ap.length && `${fmtNum(ap.length)} موعد اليوم`,
+        overdue.length && count(overdue.length, "overdue"),
+        dueToday.length && `${count(dueToday.length, "task")} لليوم`,
+        ap.length && `${count(ap.length, "appointment")} اليوم`,
       ].filter(Boolean) as string[];
       if (parts.length) {
         const name = (id: string) => cl.find((c) => c.id === id)?.name ?? "";
         const r = await notify({
           userId: p.id,
           kind: "digest",
-          title: overdue.length ? "عندك مهام متأخرة" : "ملخص يومك",
+          title: overdue.length ? "لديك مهام متأخرة" : "ملخص يومك",
           body: parts.join("، ") + (owed > 0 ? ` • مستحقات ${money(owed)}` : ""),
           url: overdue.length || dueToday.length ? "/tasks?status=open" : "/calendar",
           dedupeKey: `digest:${today}`,
@@ -102,14 +107,14 @@ export async function GET(req: Request) {
             userId: p.id,
             kind: "monthly",
             title: "بداية شهر جديد: اشتراكات العملاء الشهريين",
-            body: `${fmtNum(monthly.length)} عميل باشتراك شهري: ${monthly.slice(0, 4).map((c) => c.name).join("، ")}${monthly.length > 4 ? "…" : ""}`,
-            url: "/clients",
+            body: `${count(monthly.length, "client")} باشتراك شهري: ${monthly.slice(0, 4).map((c) => c.name).join("، ")}${monthly.length > 4 ? "…" : ""}`,
+            url: "/packages",
             dedupeKey: `monthly:${today.slice(0, 7)}`,
             email: {
               subject: "تذكير: اشتراكات العملاء الشهريين",
               intro: "بدأ شهر جديد. لا تنسَ تسجيل اشتراكات العملاء الشهريين وتحصيلها:",
               items: monthly.map((c) => c.name),
-              cta: "افتح العملاء",
+              cta: "سجّل الاشتراكات",
             },
           });
       }

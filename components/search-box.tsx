@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Loader2, Search, X } from "lucide-react";
+import { useProgress } from "./progress-bar";
 
 /**
  * بحث فوري الكتابة: الحقل يستجيب مباشرة، والطلب يُرسل بعد ٣٠٠ مللي ثانية من التوقف.
@@ -11,16 +12,25 @@ import { Loader2, Search, X } from "lucide-react";
 export function SearchBox({ placeholder = "ابحث…", param = "q" }: { placeholder?: string; param?: string }) {
   const router = useRouter();
   const path = usePathname();
-  const sp = useSearchParams();
-  const [value, setValue] = useState(sp.get(param) ?? "");
+  const url = useSearchParams().get(param) ?? "";
+  const [value, setValue] = useState(url);
   const [pending, start] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const latest = useRef(value);
+  const sent = useRef(url);
+  useProgress(pending);
 
   useEffect(() => () => clearTimeout(timer.current), []);
+  // تغيّر الرابط من مكان آخر (رجوع أو رابط القائمة): الحقل يتبعه
+  useEffect(() => {
+    if (url !== sent.current) {
+      sent.current = url;
+      setValue(url);
+    }
+  }, [url]);
 
   const push = (v: string) => {
-    const q = new URLSearchParams(sp.toString());
+    const q = new URLSearchParams(window.location.search);
+    sent.current = v.trim();
     if (v.trim()) q.set(param, v.trim());
     else q.delete(param);
     q.delete("limit");
@@ -28,10 +38,11 @@ export function SearchBox({ placeholder = "ابحث…", param = "q" }: { placeh
   };
 
   return (
-    <div className="relative w-full sm:w-72">
-      <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-[18px] text-ink-3" aria-hidden />
+    <div className="relative w-full sm:w-80">
+      <Search className="pointer-events-none absolute inset-y-0 start-3.5 my-auto size-[18px] text-ink-3" aria-hidden />
       <input
         type="search"
+        enterKeyHint="search"
         value={value}
         placeholder={placeholder}
         aria-label={placeholder}
@@ -39,9 +50,14 @@ export function SearchBox({ placeholder = "ابحث…", param = "q" }: { placeh
         onChange={(e) => {
           const v = e.target.value;
           setValue(v);
-          latest.current = v;
           clearTimeout(timer.current);
-          timer.current = setTimeout(() => latest.current === v && push(v), 300);
+          timer.current = setTimeout(() => push(v), 300);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            clearTimeout(timer.current);
+            push(value);
+          }
         }}
       />
       <span className="absolute inset-y-0 end-2 my-auto grid size-7 place-items-center">
@@ -54,7 +70,6 @@ export function SearchBox({ placeholder = "ابحث…", param = "q" }: { placeh
             aria-label="مسح البحث"
             onClick={() => {
               setValue("");
-              latest.current = "";
               clearTimeout(timer.current);
               push("");
             }}

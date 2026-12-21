@@ -34,7 +34,7 @@ export function ClientForm({ client, onDone }: { client?: Client; onDone?: () =>
             ["piece", "بالقطعة", "سعر لكل مهمة"],
             ["monthly", "اشتراك شهري", "مبلغ ثابت كل شهر"],
           ].map(([v, l, h]) => (
-            <label key={v} className={`cursor-pointer rounded-xl border p-3 transition ${billing === v ? "border-[color:var(--color-b-600)] bg-b-50" : "border-line-2 hover:border-[color:var(--color-b-300)]"}`}>
+            <label key={v} className="option !block !h-auto !p-3 !text-start">
               <input type="radio" name="billing_type" value={v} checked={billing === v} onChange={() => setBilling(v as "piece" | "monthly")} className="sr-only" />
               <span className="block text-sm font-bold">{l}</span>
               <span className="block text-xs text-ink-3">{h}</span>
@@ -50,7 +50,7 @@ export function ClientForm({ client, onDone }: { client?: Client; onDone?: () =>
       <Field name="notes" label="ملاحظات">
         <Textarea name="notes" defaultValue={client?.notes ?? ""} />
       </Field>
-      <div className="sticky bottom-0 -mx-5 border-t border-line bg-surface px-5 pt-4">
+      <div className="sheet-footer">
         <Submit className="btn btn-primary w-full">{client ? "حفظ التعديلات" : "إضافة العميل"}</Submit>
       </div>
     </ActionForm>

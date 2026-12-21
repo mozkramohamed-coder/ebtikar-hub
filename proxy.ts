@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 /** صفحات متاحة بدون تسجيل دخول */
-const PUBLIC = ["/login", "/register", "/forgot", "/verify", "/auth", "/api/cron"];
+const PUBLIC = ["/login", "/register", "/forgot", "/verify", "/auth", "/terms", "/privacy", "/api/cron"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });

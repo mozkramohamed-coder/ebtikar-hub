@@ -3,11 +3,11 @@ import { Skeleton, SkeletonChips, SkeletonPage } from "@/components/skeleton";
 export default function Loading() {
   return (
     <SkeletonPage>
-      <div className="mb-5 flex flex-wrap gap-3">
-        <Skeleton className="h-11 w-full sm:w-72" rounded="rounded-xl" />
+      <div className="mb-5 flex flex-col gap-3 *:!mb-0 md:flex-row md:items-center">
+        <Skeleton className="h-11 w-full sm:w-80" rounded="rounded-xl" />
         <SkeletonChips n={3} />
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 md:gap-4 xl:grid-cols-3">
         {Array.from({ length: 6 }, (_, i) => (
           <div key={i} className="card p-4">
             <div className="flex items-center gap-3">

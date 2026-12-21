@@ -1,65 +1,59 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
-import { Archive, ArchiveRestore, MessageCircle, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, EllipsisVertical, FileText, MessageCircle, Pencil, ReceiptText, Trash2 } from "lucide-react";
 import { archiveClient, deleteClient } from "@/app/actions";
-import { Confirm, Drawer } from "./modal";
-import { ClientForm } from "./forms/client-form";
-import { toast } from "./toast";
+import { waLink } from "@/lib/whatsapp";
 import type { Client } from "@/lib/types";
+import { openForm } from "./form-host";
+import { Menu } from "./menu";
+import { confirm } from "./modal";
+import { toast } from "./toast";
 
 export function ClientActions({ client, waText }: { client: Client; waText: string | null }) {
   const router = useRouter();
-  const [pending, start] = useTransition();
-  const wa = client.phone ? `https://wa.me/${client.phone.startsWith("+") ? client.phone.slice(1) : `2${client.phone}`}${waText ? `?text=${encodeURIComponent(waText)}` : ""}` : null;
+  const archive = async (v: boolean) => {
+    const e = await archiveClient(client.id, v).catch(() => "تعذّر الاتصال.");
+    if (e) return toast(e, "bad");
+    toast(v ? "تمت أرشفة العميل" : "عاد العميل إلى القائمة النشطة", "ok", { label: "تراجع", run: () => void archiveClient(client.id, !v) });
+  };
   return (
-    <div className="flex flex-wrap gap-2">
-      {wa && (
-        <a href={wa} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
-          <MessageCircle className="size-4 text-ok" /> {waText ? "تذكير بالمستحقات" : "واتساب"}
+    <div className="flex items-center gap-2">
+      {client.phone && (
+        <a href={waLink(client.phone, waText ?? undefined)} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
+          <MessageCircle className="size-4 text-ok" aria-hidden /> {waText ? "تذكير بالمستحقات" : "واتساب"}
         </a>
       )}
-      <Drawer
-        title="تعديل العميل"
-        trigger={(open) => (
-          <button className="btn btn-secondary btn-sm" onClick={open}>
-            <Pencil className="size-4" /> تعديل
-          </button>
-        )}
-      >
-        {(close) => <ClientForm client={client} onDone={close} />}
-      </Drawer>
-      <button
-        className="btn btn-secondary btn-sm"
-        disabled={pending}
-        onClick={() =>
-          start(async () => {
-            await archiveClient(client.id, !client.archived);
-            toast(client.archived ? "أُعيد العميل للقائمة النشطة" : "تمت أرشفة العميل");
-          })
-        }
-      >
-        {client.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />} {client.archived ? "إلغاء الأرشفة" : "أرشفة"}
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openForm({ kind: "client", item: client })}>
+        <Pencil className="size-4" aria-hidden /> تعديل
       </button>
-      <Confirm
-        title={`حذف ${client.name}؟`}
-        text="سيُحذف العميل مع كل مهامه وباقاته ودفعاته نهائيًا. إن أردت إخفاءه فقط استخدم «أرشفة»."
-        confirmLabel="حذف نهائي"
-        onConfirm={async () => {
-          const e = await deleteClient(client.id);
-          if (e) toast(e, "bad");
-          else {
-            toast("تم حذف العميل");
-            router.push("/clients");
-          }
-        }}
-        trigger={(open) => (
-          <button className="btn btn-danger-ghost btn-sm" onClick={open}>
-            <Trash2 className="size-4" /> حذف
-          </button>
-        )}
-      />
+      <Menu
+        label="خيارات العميل"
+        className="icon-btn !size-9 border border-line-2"
+        items={[
+          { label: "كشف حساب", icon: FileText, href: `/reports?client=${client.id}&period=all` },
+          { label: "كشف مستحقات", icon: ReceiptText, href: `/clients/${client.id}/invoice` },
+          { label: client.archived ? "إلغاء الأرشفة" : "أرشفة", icon: client.archived ? ArchiveRestore : Archive, onSelect: () => archive(!client.archived) },
+          {
+            label: "حذف",
+            icon: Trash2,
+            danger: true,
+            onSelect: async () => {
+              const ok = await confirm({
+                title: `حذف ${client.name}؟`,
+                text: "سيُحذف العميل مع كل مهامه وباقاته ودفعاته نهائيًا. إن أردت إخفاءه فقط فاستخدم «أرشفة».",
+                confirmLabel: "حذف نهائي",
+              });
+              if (!ok) return;
+              router.push("/clients");
+              const e = await deleteClient(client.id).catch(() => "تعذّر الاتصال. لم يُحذف العميل.");
+              toast(e ?? "تم حذف العميل", e ? "bad" : "ok");
+            },
+          },
+        ]}
+      >
+        <EllipsisVertical className="size-4" />
+      </Menu>
     </div>
   );
 }

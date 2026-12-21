@@ -18,7 +18,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <div className="mt-auto">
           <p className="text-[40px] font-bold leading-tight">أعمالك وأموالك كلها</p>
           <p className="text-[40px] font-bold leading-tight text-spark">في مكان واحد.</p>
-          <p className="mt-4 max-w-md text-lg leading-8 text-b-100">العملاء والمهام والدفعات والباقات والتقارير، مع مساعد ذكي يضيف ويحسب ويجيب عنك.</p>
+          <p className="mt-4 max-w-md text-lg leading-8 text-b-100">العملاء والمهام والدفعات والباقات والمصروفات، وتقارير تخبرك بصافي ربحك كل شهر.</p>
         </div>
       </aside>
     </div>

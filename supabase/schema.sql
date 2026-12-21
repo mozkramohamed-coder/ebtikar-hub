@@ -107,22 +107,6 @@ create table if not exists public.appointments (
   created_at timestamptz not null default now()
 );
 
--- ---------- حدّ استخدام المساعد الذكي ----------
-create table if not exists public.ai_usage (
-  owner_id uuid not null default auth.uid() references auth.users on delete cascade,
-  day date not null default current_date,
-  count int not null default 0,
-  primary key (owner_id, day)
-);
-
--- يزيد العداد ويرجّع القيمة الجديدة (لا يستطيع المستخدم تعديل عداد غيره)
-create or replace function public.bump_ai_usage() returns int
-language sql security invoker set search_path = public as $$
-  insert into public.ai_usage (owner_id, day, count) values (auth.uid(), current_date, 1)
-  on conflict (owner_id, day) do update set count = ai_usage.count + 1
-  returning count;
-$$;
-
 -- ---------- Row Level Security ----------
 alter table public.profiles enable row level security;
 alter table public.clients enable row level security;
@@ -131,7 +115,6 @@ alter table public.tasks enable row level security;
 alter table public.payments enable row level security;
 alter table public.expenses enable row level security;
 alter table public.appointments enable row level security;
-alter table public.ai_usage enable row level security;
 
 drop policy if exists "own profile" on public.profiles;
 create policy "own profile" on public.profiles for all
@@ -140,27 +123,32 @@ create policy "own profile" on public.profiles for all
 do $$
 declare t text;
 begin
-  foreach t in array array['clients','packages','tasks','payments','expenses','appointments','ai_usage'] loop
+  foreach t in array array['clients','packages','tasks','payments','expenses','appointments'] loop
     execute format('drop policy if exists "own rows" on public.%I', t);
     execute format('create policy "own rows" on public.%I for all using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()))', t);
   end loop;
 end $$;
 
--- الربط بعميل/مهمة/باقة لا يصح إلا لو كانت ملك نفس المستخدم
+-- الربط بعميل/مهمة/باقة لا يصح إلا لو كانت ملك نفس المستخدم.
+-- الشروط متداخلة عمدًا: قراءة new.package_id في جدول ليس فيه هذا العمود خطأ يوقف الحفظ.
 create or replace function public.check_same_owner() returns trigger
 language plpgsql security invoker set search_path = public as $$
 begin
-  if tg_table_name in ('tasks','payments','packages','appointments') and new.client_id is not null
+  if new.client_id is not null
      and not exists (select 1 from clients where id = new.client_id and owner_id = new.owner_id) then
     raise exception 'client_not_found';
   end if;
-  if tg_table_name in ('tasks','payments') and new.package_id is not null
-     and not exists (select 1 from packages where id = new.package_id and owner_id = new.owner_id) then
-    raise exception 'package_not_found';
+  if tg_table_name in ('tasks','payments') then
+    if new.package_id is not null
+       and not exists (select 1 from packages where id = new.package_id and owner_id = new.owner_id) then
+      raise exception 'package_not_found';
+    end if;
   end if;
-  if tg_table_name = 'payments' and new.task_id is not null
-     and not exists (select 1 from tasks where id = new.task_id and owner_id = new.owner_id) then
-    raise exception 'task_not_found';
+  if tg_table_name = 'payments' then
+    if new.task_id is not null
+       and not exists (select 1 from tasks where id = new.task_id and owner_id = new.owner_id) then
+      raise exception 'task_not_found';
+    end if;
   end if;
   return new;
 end $$;

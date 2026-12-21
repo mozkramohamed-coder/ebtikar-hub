@@ -4,10 +4,10 @@ import "./globals.css";
 
 const cairo = localFont({
   src: [
-    { path: "./fonts/Cairo_400Regular.ttf", weight: "400" },
-    { path: "./fonts/Cairo_500Medium.ttf", weight: "500" },
-    { path: "./fonts/Cairo_600SemiBold.ttf", weight: "600" },
-    { path: "./fonts/Cairo_700Bold.ttf", weight: "700" },
+    { path: "./fonts/Cairo_400Regular.woff2", weight: "400" },
+    { path: "./fonts/Cairo_500Medium.woff2", weight: "500" },
+    { path: "./fonts/Cairo_600SemiBold.woff2", weight: "600" },
+    { path: "./fonts/Cairo_700Bold.woff2", weight: "700" },
   ],
   variable: "--font-cairo",
   display: "swap",

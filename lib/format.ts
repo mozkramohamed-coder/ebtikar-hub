@@ -15,6 +15,9 @@ export function toCairoDate(iso: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
 
+/** الوقت HH:MM بتوقيت القاهرة (لحقول الوقت) */
+export const toCairoTime = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
+
 export const monthOf = (date: string) => date.slice(0, 7);
 
 export function addMonths(ym: string, n: number): string {
@@ -43,6 +46,18 @@ export function diffDays(a: string, b: string): number {
   return Math.round((utc(a) - utc(b)) / 86400000);
 }
 
+/** يتحقق أن التاريخ موجود فعلًا في التقويم (٣٠ فبراير مرفوض) */
+export const validDate = (s: string | null | undefined): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(utc(s)) && new Date(utc(s)).toISOString().slice(0, 10) === s;
+export const validMonth = (s: string | null | undefined): s is string => !!s && validDate(`${s}-01`);
+
+/** نفس اليوم قبل أو بعد n شهر، مع ضبط آخر الشهر */
+export function shiftMonths(date: string, n: number): string {
+  const ym = addMonths(monthOf(date), n);
+  const end = monthEnd(ym);
+  const same = `${ym}-${date.slice(8)}`;
+  return same > end ? end : same;
+}
+
 const dt = (date: string) => new Date(utc(date.slice(0, 10)) + 12 * 3600000);
 
 export const fmtDate = (date: string) => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", timeZone: "UTC" }).format(dt(date));
@@ -54,6 +69,9 @@ export const fmtMonthShort = (ym: string) => new Intl.DateTimeFormat(LOCALE, { m
 export const fmtTime = (iso: string) => new Intl.DateTimeFormat(LOCALE, { hour: "numeric", minute: "2-digit", timeZone: TZ }).format(new Date(iso));
 
 export const fmtNum = (n: number, digits = 0) => new Intl.NumberFormat(LOCALE, { maximumFractionDigits: digits }).format(n);
+
+/** مختصر للمحاور: ٢٠ ألف، ١٫٥ مليون */
+export const fmtCompact = (n: number) => new Intl.NumberFormat(LOCALE, { notation: "compact", maximumFractionDigits: 1 }).format(n);
 
 /** مبلغ بالجنيه: ١٢٬٥٠٠ ج.م */
 export const money = (n: number) => `${fmtNum(Math.round(n * 100) / 100, 2)} ج.م`;

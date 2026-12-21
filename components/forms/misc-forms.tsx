@@ -4,8 +4,10 @@ import { saveAppointment, saveExpense, savePackage } from "@/app/actions";
 import { ActionForm, Field, Input, Select, Submit, Textarea } from "../form";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { toast } from "../toast";
-import type { Expense, Package } from "@/lib/types";
-import type { Opt } from "./task-form";
+import { toCairoDate, toCairoTime } from "@/lib/format";
+import type { Appointment, Expense, Package } from "@/lib/types";
+import { useApp } from "../app-context";
+import type { FormDefaults } from "../form-host";
 
 const done = (onDone?: () => void) => (s: { message?: string }) => {
   toast(s.message ?? "تم الحفظ");
@@ -13,12 +15,13 @@ const done = (onDone?: () => void) => (s: { message?: string }) => {
 };
 
 const Footer = ({ label }: { label: string }) => (
-  <div className="sticky bottom-0 -mx-5 border-t border-line bg-surface px-5 pt-4">
+  <div className="sheet-footer">
     <Submit className="btn btn-primary w-full">{label}</Submit>
   </div>
 );
 
-export function PackageForm({ clients, pkg, defaultClient, onDone }: { clients: Opt[]; pkg?: Package; defaultClient?: string; onDone?: () => void }) {
+export function PackageForm({ pkg, defaultClient, onDone }: { pkg?: Package; defaultClient?: string; onDone?: () => void }) {
+  const { clients } = useApp();
   return (
     <ActionForm action={savePackage} schema="package" className="space-y-5" onSuccess={done(onDone)}>
       {pkg && <input type="hidden" name="id" value={pkg.id} />}
@@ -28,7 +31,7 @@ export function PackageForm({ clients, pkg, defaultClient, onDone }: { clients: 
       <Field name="client_id" label="العميل" required>
         <Select name="client_id" defaultValue={pkg?.client_id ?? defaultClient ?? ""}>
           <option value="">اختر العميل</option>
-          {clients.map((c) => (
+          {clients.filter((c) => !c.hidden || c.id === pkg?.client_id).map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
@@ -43,7 +46,8 @@ export function PackageForm({ clients, pkg, defaultClient, onDone }: { clients: 
   );
 }
 
-export function ExpenseForm({ expense, today, onDone }: { expense?: Expense; today: string; onDone?: () => void }) {
+export function ExpenseForm({ expense, onDone }: { expense?: Expense; onDone?: () => void }) {
+  const { today } = useApp();
   return (
     <ActionForm action={saveExpense} schema="expense" className="space-y-5" onSuccess={done(onDone)}>
       {expense && <input type="hidden" name="id" value={expense.id} />}
@@ -66,33 +70,38 @@ export function ExpenseForm({ expense, today, onDone }: { expense?: Expense; tod
           ))}
         </datalist>
       </Field>
-      <label className="flex items-center gap-2.5 text-sm">
-        <input type="checkbox" name="monthly" defaultChecked={expense?.monthly} className="size-4 accent-b-600" />
-        مصروف شهري متكرر
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line-2 p-3 transition hover:border-[color:var(--color-b-300)] has-checked:border-[color:var(--color-b-600)] has-checked:bg-b-50">
+        <input type="checkbox" name="monthly" defaultChecked={expense?.monthly} className="mt-1 size-4 accent-b-600" />
+        <span className="text-sm">
+          <b className="block">مصروف شهري ثابت</b>
+          <span className="text-[13px] text-ink-3">نذكّرك به أول كل شهر لتسجيله بضغطة واحدة.</span>
+        </span>
       </label>
       <Footer label={expense ? "حفظ التعديلات" : "إضافة المصروف"} />
     </ActionForm>
   );
 }
 
-export function AppointmentForm({ clients, date, onDone }: { clients: Opt[]; date: string; onDone?: () => void }) {
+export function AppointmentForm({ appt, defaults, onDone }: { appt?: Appointment; defaults?: FormDefaults; onDone?: () => void }) {
+  const { clients, today } = useApp();
   return (
     <ActionForm action={saveAppointment} schema="appointment" className="space-y-5" onSuccess={done(onDone)}>
+      {appt && <input type="hidden" name="id" value={appt.id} />}
       <Field name="title" label="عنوان الموعد" required>
-        <Input name="title" placeholder="مثال: اجتماع مراجعة التصميمات" autoFocus />
+        <Input name="title" defaultValue={appt?.title} placeholder="مثال: اجتماع مراجعة التصميمات" autoFocus />
       </Field>
       <div className="grid grid-cols-2 gap-4">
         <Field name="date" label="التاريخ" required>
-          <Input name="date" type="date" defaultValue={date} />
+          <Input name="date" type="date" defaultValue={appt ? toCairoDate(appt.starts_at) : (defaults?.date ?? today)} />
         </Field>
         <Field name="time" label="الوقت" required>
-          <Input name="time" type="time" defaultValue="12:00" />
+          <Input name="time" type="time" defaultValue={appt ? toCairoTime(appt.starts_at) : "12:00"} />
         </Field>
       </div>
       <Field name="client_id" label="العميل">
-        <Select name="client_id" defaultValue="">
+        <Select name="client_id" defaultValue={appt?.client_id ?? defaults?.client ?? ""}>
           <option value="">بدون عميل</option>
-          {clients.map((c) => (
+          {clients.filter((c) => !c.hidden || c.id === appt?.client_id).map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
@@ -100,10 +109,10 @@ export function AppointmentForm({ clients, date, onDone }: { clients: Opt[]; dat
         </Select>
       </Field>
       <Field name="notes" label="ملاحظات">
-        <Textarea name="notes" rows={2} />
+        <Textarea name="notes" rows={2} defaultValue={appt?.notes ?? ""} placeholder="المكان أو رابط الاجتماع" />
       </Field>
       <p className="text-[13px] text-ink-3">سيصلك تذكير قبل الموعد بساعة.</p>
-      <Footer label="حفظ الموعد" />
+      <Footer label={appt ? "حفظ التعديلات" : "إضافة الموعد"} />
     </ActionForm>
   );
 }

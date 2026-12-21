@@ -1,9 +1,15 @@
 import { getData } from "@/lib/data";
 import { supabaseServer } from "@/lib/supabase/server";
+import { appOpts } from "@/lib/view";
+import { AppProvider } from "@/components/app-context";
+import { FormHost } from "@/components/form-host";
+import { KeepFresh } from "@/components/keep-fresh";
+import { ConfirmHost } from "@/components/modal";
 import { MobileBar, Sidebar } from "@/components/nav";
+import { Palette } from "@/components/palette";
+import { ProgressBar } from "@/components/progress-bar";
 import { PwaPrompts } from "@/components/pwa";
 import { Toaster } from "@/components/toast";
-import { AiFab } from "@/components/ai-fab";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // الطلبان مستقلان فيُرسلان معًا
@@ -11,17 +17,28 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     getData(),
     supabaseServer().then((sb) => sb.from("notifications").select("id", { count: "exact", head: true }).is("read_at", null)),
   ]);
-  const counts = { open: d.tasks.filter((t) => t.status !== "done").length, unread: count ?? 0 };
+  const me = { name: d.displayName, email: d.user.email, counts: { open: d.tasks.filter((t) => t.status !== "done").length, unread: count ?? 0 } };
   return (
-    <div className="flex min-h-dvh">
-      <Sidebar name={d.displayName} email={d.user.email} counts={counts} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <MobileBar counts={counts} />
-        <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 pb-28 pt-5 md:px-8 md:pt-8 lg:pb-12">{children}</main>
+    <AppProvider value={appOpts(d)}>
+      <a href="#main" className="sr-only z-[80] rounded-lg bg-navy px-4 py-2 text-white focus:not-sr-only focus:fixed focus:start-4 focus:top-4">
+        تخطَّ إلى المحتوى
+      </a>
+      <div className="flex min-h-dvh print:block">
+        <Sidebar {...me} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <MobileBar {...me} />
+          <KeepFresh />
+          <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1240px] flex-1 px-4 pb-32 pt-5 outline-none md:px-8 md:pt-8 lg:pb-14">
+            {children}
+          </main>
+        </div>
       </div>
-      <AiFab />
+      <FormHost />
+      <ConfirmHost />
+      <Palette />
+      <ProgressBar />
       <PwaPrompts />
       <Toaster />
-    </div>
+    </AppProvider>
   );
 }

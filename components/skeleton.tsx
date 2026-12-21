@@ -1,18 +1,18 @@
 /** عنصر هيكلي واحد يُعاد استخدامه؛ نفس مقاسات المحتوى النهائي حتى لا تقفز الصفحة */
 export function Skeleton({ className = "h-4 w-full", rounded = "rounded-lg" }: { className?: string; rounded?: string }) {
-  return <span aria-hidden className={`block animate-pulse bg-surface-2 ${rounded} ${className}`} />;
+  return <span aria-hidden className={`skeleton block ${rounded} ${className}`} />;
 }
 
 export function SkeletonPage({ children, title = true }: { children: React.ReactNode; title?: boolean }) {
   return (
     <div role="status" aria-label="جارٍ التحميل" aria-busy="true">
       {title && (
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="mb-5 flex flex-wrap items-end md:mb-6 justify-between gap-4">
           <div>
             <Skeleton className="h-8 w-48 md:h-9" />
             <Skeleton className="mt-2 h-5 w-72 max-w-full" />
           </div>
-          <Skeleton className="h-11 w-36" rounded="rounded-xl" />
+          <Skeleton className="h-11 w-full sm:w-36" rounded="rounded-xl" />
         </div>
       )}
       {children}
@@ -25,13 +25,13 @@ export function SkeletonStats({ n = 4 }: { n?: number }) {
   return (
     <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
       {Array.from({ length: n }, (_, i) => (
-        <div key={i} className="card flex items-start gap-4 p-5">
-          <Skeleton className="size-11" rounded="rounded-xl" />
-          <div className="flex-1">
+        <div key={i} className="card p-3.5 md:p-5">
+          <div className="flex items-center gap-2.5">
+            <Skeleton className="size-8 md:size-9" />
             <Skeleton className="h-4 w-20" />
-            <Skeleton className="mt-2 h-7 w-28" />
-            <Skeleton className="mt-2 h-3.5 w-24" />
           </div>
+          <Skeleton className="mt-3 h-8 w-28 max-w-full" />
+          <Skeleton className="mt-1.5 h-4 w-24 max-w-full" />
         </div>
       ))}
     </div>
@@ -57,9 +57,9 @@ export function SkeletonRows({ rows = 6, className = "" }: { rows?: number; clas
 
 export function SkeletonChips({ n = 5 }: { n?: number }) {
   return (
-    <div className="mb-5 flex flex-wrap gap-2">
+    <div className="mb-5 flex gap-2 overflow-hidden">
       {Array.from({ length: n }, (_, i) => (
-        <Skeleton key={i} className="h-9 w-24" rounded="rounded-full" />
+        <Skeleton key={i} className="h-9 w-24 shrink-0" rounded="rounded-full" />
       ))}
     </div>
   );

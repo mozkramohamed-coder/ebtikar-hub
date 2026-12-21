@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { cronAuthorized, unauthorized } from "@/lib/cron-auth";
 import { notify } from "@/lib/notify";
-import { fmtDateFull, fmtTime, toCairoDate } from "@/lib/format";
+import { fmtDateFull, fmtNum, fmtTime, toCairoDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -33,7 +33,7 @@ export async function GET(req: Request) {
       return notify({
         userId: a.owner_id,
         kind: "appointment",
-        title: `موعد بعد ${mins <= 1 ? "دقيقة" : `${mins} دقيقة`}: ${a.title}`,
+        title: `موعد بعد ${mins <= 1 ? "دقيقة" : mins <= 10 ? `${fmtNum(mins)} دقائق` : `${fmtNum(mins)} دقيقة`}: ${a.title}`,
         body: `${fmtTime(a.starts_at)}${who ? ` — ${who}` : ""}`,
         url: `/calendar?m=${toCairoDate(a.starts_at).slice(0, 7)}&day=${toCairoDate(a.starts_at)}`,
         dedupeKey: `appt:${a.id}`,

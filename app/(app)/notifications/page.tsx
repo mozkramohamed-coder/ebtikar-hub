@@ -54,7 +54,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
           <Empty icon={Bell} title={before ? "لا إشعارات أقدم" : "لا إشعارات بعد"} text="ستصلك هنا وعلى هاتفك تذكيرات المهام المتأخرة والمواعيد وملخص يومي." />
         </div>
       ) : (
-        <div className="card overflow-hidden">
+        <div className="card overflow-hidden animate-rise">
           <div className="divide-y divide-line">
             {rows.map((n) => (
               <NotificationItem key={n.id} n={n} when={ago(n.created_at)} />

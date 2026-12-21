@@ -29,7 +29,7 @@ export async function GET(req: Request) {
       { header: "التاريخ", width: 13, kind: "date", value: (p) => p.paid_at },
       { header: "العميل", width: 22, value: (p) => name(p.client_id) },
       {
-        header: "مدين",
+        header: "مقابل",
         width: 30,
         value: (p) => (p.task_id ? taskTitle.get(p.task_id) ?? "مهمة" : p.package_id ? `باقة: ${pkgName.get(p.package_id) ?? ""}` : "دفعة عامة"),
       },
@@ -63,7 +63,7 @@ export async function GET(req: Request) {
     [
       { header: "العميل", width: 22, value: (c) => c.name + (c.archived ? " (مؤرشف)" : "") },
       { header: "نوع التعامل", width: 12, value: (c) => (c.billing_type === "monthly" ? "شهري" : "بالقطعة") },
-      { header: "الباقة الشهرية", width: 14, kind: "money", value: (c) => (c.billing_type === "monthly" ? Number(c.monthly_fee) : null) },
+      { header: "الاشتراك الشهري", width: 14, kind: "money", value: (c) => (c.billing_type === "monthly" ? Number(c.monthly_fee) : null) },
       { header: "إجمالي قيمة العمل", width: 14, kind: "money", sum: true, value: (c) => d.ledgers.get(c.id)?.total ?? 0 },
       { header: "إجمالي المدفوع", width: 14, kind: "money", sum: true, value: (c) => d.ledgers.get(c.id)?.paid ?? 0 },
       { header: "المتبقي عليه", width: 14, kind: "money", sum: true, value: (c) => d.ledgers.get(c.id)?.remaining ?? 0 },
@@ -75,14 +75,14 @@ export async function GET(req: Request) {
     }),
   );
 
-  // التحصيل شهر بشهر (كل الشهور، بغض النظر عن فلتر الشهر)
+  // التحصيل شهرًا بشهر (كل الشهور، بغض النظر عن فلتر الشهر)
   const allPays = d.payments.filter((p) => ids.has(p.client_id));
   const byMonth = new Map<string, number>();
   for (const p of allPays) byMonth.set(monthOf(p.paid_at), (byMonth.get(monthOf(p.paid_at)) ?? 0) + p.amount);
   const months = [...byMonth.keys()].sort().reverse();
   const monthSheet = tableSheet<string>(
     "التحصيل الشهري",
-    ["التحصيل شهر بشهر", f.client ? `العميل: ${name(f.client)}` : "كل العملاء"],
+    ["التحصيل شهرًا بشهر", f.client ? `العميل: ${name(f.client)}` : "كل العملاء"],
     [
       { header: "الشهر", width: 18, value: (m) => fmtMonth(m) },
       { header: "المحصّل", width: 16, kind: "money", sum: true, value: (m) => Math.round((byMonth.get(m) ?? 0) * 100) / 100 },
