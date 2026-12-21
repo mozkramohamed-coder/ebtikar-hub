@@ -9,8 +9,24 @@ import { fmtDateFull, fmtWeekday, todayCairo } from "@/lib/format";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// يمكن تغييره من متغير البيئة GEMINI_MODEL دون تعديل الكود
-const MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
+// يمكن تحديده من متغير البيئة GEMINI_MODEL. إن لم يكن متاحًا لهذا المفتاح نختار تلقائيًا أحدث نموذج Flash متاح.
+let model = process.env.GEMINI_MODEL || "gemini-flash-latest";
+let modelChecked = false;
+
+/** يختار أحدث نموذج Flash مستقر يدعم المحادثة من قائمة النماذج المتاحة للمفتاح */
+async function pickModel(ai: GoogleGenAI) {
+  const names: string[] = [];
+  for await (const m of await ai.models.list({ config: { pageSize: 200 } })) {
+    if (m.name && m.supportedActions?.includes("generateContent")) names.push(m.name.replace(/^models\//, ""));
+  }
+  const ok = names.filter((n) => /flash/.test(n) && !/lite|image|tts|live|audio|embed|learnlm|robotics|computer/.test(n));
+  const ver = (n: string) => Number(n.match(/(\d+(?:\.\d+)?)/)?.[1] ?? 0);
+  const rank = (n: string) => (/preview|exp/.test(n) ? 0 : 1);
+  ok.sort((x, y) => rank(y) - rank(x) || ver(y) - ver(x) || x.length - y.length);
+  console.info("[assistant] models:", ok.slice(0, 8).join(", "));
+  if (!ok.length) throw new Error("NO_MODEL");
+  return ok[0];
+}
 const MAX_TURNS = 8;
 const BLOCKED = new Set(["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"]);
 
@@ -91,7 +107,7 @@ export async function POST(req: Request) {
   let changed = false;
   const tools = makeTools({ sb, userId: user.id, changed: () => (changed = true) });
   const byName = new Map(tools.map((t) => [t.name, t]));
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { apiVersion: "v1beta" } });
   const enc = new TextEncoder();
 
   const config = {
@@ -121,7 +137,7 @@ export async function POST(req: Request) {
             parts = [];
             let streamed = false;
             try {
-              const res = await ai.models.generateContentStream({ model: MODEL, contents, config });
+              const res = await ai.models.generateContentStream({ model, contents, config });
               for await (const chunk of res) {
                 const cand = chunk.candidates?.[0];
                 if (cand?.finishReason) stop = cand.finishReason;
@@ -137,6 +153,12 @@ export async function POST(req: Request) {
               }
               break;
             } catch (err) {
+              // النموذج غير موجود لهذا المفتاح: نختار نموذجًا متاحًا مرة واحدة ونعيد المحاولة
+              if (err instanceof ApiError && err.status === 404 && !modelChecked && !streamed) {
+                modelChecked = true;
+                model = await pickModel(ai);
+                continue;
+              }
               if (req.signal.aborted || err instanceof ApiError || streamed || attempt >= 2) throw err;
             }
           }
