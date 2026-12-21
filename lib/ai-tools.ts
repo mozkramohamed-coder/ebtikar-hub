@@ -1,6 +1,5 @@
 import "server-only";
 import { z } from "zod/v4";
-import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getFreshData, type Data } from "./data";
 import { buildReport } from "./reports";
@@ -25,6 +24,15 @@ const DATE = z
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .describe("تاريخ بصيغة YYYY-MM-DD");
 
+/** أداة مستقلة عن مزوّد النموذج: اسم ووصف ومخطط مدخلات (zod) ودالة تنفيذ */
+export interface AiTool<S extends z.ZodType = z.ZodType> {
+  name: string;
+  description: string;
+  inputSchema: S;
+  run: (input: z.infer<S>) => Promise<string>;
+}
+const tool = <S extends z.ZodType>(t: AiTool<S>) => t as unknown as AiTool;
+
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const j = (v: unknown) => JSON.stringify(v);
 
@@ -48,12 +56,11 @@ export function makeTools(ctx: ToolCtx) {
     ctx.changed(what);
   };
 
-  const overview = betaZodTool({
+  const overview = tool({
     name: "get_overview",
     description:
       "ملخص سريع للوضع الحالي: المحصّل هذا الشهر، إجمالي المستحقات على العملاء، المهام المفتوحة والمتأخرة والمستحقة اليوم، مواعيد اليوم، وأعلى العملاء مديونية. استخدمه أولًا عند الأسئلة العامة.",
     inputSchema: z.object({}),
-    eager_input_streaming: true,
     run: async () => {
       const d = await data();
       const ym = monthOf(d.today);
@@ -78,7 +85,7 @@ export function makeTools(ctx: ToolCtx) {
     },
   });
 
-  const listTasks = betaZodTool({
+  const listTasks = tool({
     name: "list_tasks",
     description: "عرض المهام مع فلاتر اختيارية. الحالات: todo (لم يبدأ)، doing (قيد التنفيذ)، review (قيد المراجعة)، done (تم التسليم)، open (كل غير المسلّم).",
     inputSchema: z.object({
@@ -88,7 +95,6 @@ export function makeTools(ctx: ToolCtx) {
       due_within_days: z.number().int().min(0).max(60).optional().describe("المهام المستحقة خلال عدد أيام"),
       limit: z.number().int().min(1).max(50).optional(),
     }),
-    eager_input_streaming: true,
     run: async (a) => {
       const d = await data();
       let list = d.tasks;
@@ -124,11 +130,10 @@ export function makeTools(ctx: ToolCtx) {
     },
   });
 
-  const listClients = betaZodTool({
+  const listClients = tool({
     name: "list_clients",
     description: "قائمة العملاء مع إجمالي الشغل والمدفوع والمتبقي والرصيد المقدم لكل عميل.",
     inputSchema: z.object({ query: z.string().optional().describe("جزء من الاسم"), owes_only: z.boolean().optional() }),
-    eager_input_streaming: true,
     run: async (a) => {
       const d = await data();
       let list = d.clients.filter((c) => !c.archived);
@@ -141,7 +146,7 @@ export function makeTools(ctx: ToolCtx) {
     },
   });
 
-  const report = betaZodTool({
+  const report = tool({
     name: "financial_report",
     description:
       "تقرير مالي وتشغيلي لفترة: قيمة الشغل الجديد والمسلّم، المحصّل، الرصيد، التوزيع حسب النوع وطريقة الدفع، ومتوسط شهري. يمكن حصره في عميل واحد (ومعه كشف حساب).",
@@ -151,7 +156,6 @@ export function makeTools(ctx: ToolCtx) {
       to: DATE.optional(),
       client: z.string().optional().describe("اسم العميل لتقرير عميل واحد"),
     }),
-    eager_input_streaming: true,
     run: async (a) => {
       const d = await data();
       const c = a.client ? findClient(d, a.client) : null;
@@ -172,7 +176,7 @@ export function makeTools(ctx: ToolCtx) {
     },
   });
 
-  const addTask = betaZodTool({
+  const addTask = tool({
     name: "add_task",
     description: "إضافة مهمة جديدة لعميل موجود. لا تخترع سعرًا أو موعدًا لم يذكره المستخدم.",
     inputSchema: z.object({
@@ -184,7 +188,6 @@ export function makeTools(ctx: ToolCtx) {
       status: z.enum(["todo", "doing", "review", "done"]).optional(),
       notes: z.string().max(2000).optional(),
     }),
-    eager_input_streaming: true,
     run: async (a) => {
       const d = await data();
       const c = findClient(d, a.client);
@@ -218,7 +221,7 @@ export function makeTools(ctx: ToolCtx) {
     },
   });
 
-  const addPayment = betaZodTool({
+  const addPayment = tool({
     name: "add_payment",
     description: "تسجيل دفعة مستلمة من عميل. تُوزَّع تلقائيًا على أقدم المستحقات، والزيادة تصبح رصيدًا مقدمًا.",
     inputSchema: z.object({
@@ -228,7 +231,6 @@ export function makeTools(ctx: ToolCtx) {
       date: DATE.optional().describe("الافتراضي اليوم"),
       note: z.string().max(500).optional(),
     }),
-    eager_input_streaming: true,
     run: async (a) => {
       const d = await data();
       const c = findClient(d, a.client);
@@ -246,7 +248,7 @@ export function makeTools(ctx: ToolCtx) {
     },
   });
 
-  const addClient = betaZodTool({
+  const addClient = tool({
     name: "add_client",
     description: "إضافة عميل جديد. استخدمه فقط إذا طلب المستخدم ذلك صراحة.",
     inputSchema: z.object({
@@ -255,7 +257,6 @@ export function makeTools(ctx: ToolCtx) {
       field: z.string().max(80).optional(),
       monthly: z.boolean().optional().describe("عميل باشتراك شهري"),
     }),
-    eager_input_streaming: true,
     run: async (a) => {
       const d = await data();
       if (d.clients.some((c) => c.name.trim() === a.name.trim())) throw new Error(`العميل «${a.name}» موجود بالفعل.`);
@@ -268,7 +269,7 @@ export function makeTools(ctx: ToolCtx) {
     },
   });
 
-  const addAppointment = betaZodTool({
+  const addAppointment = tool({
     name: "add_appointment",
     description: "إضافة موعد في التقويم (اجتماع، تصوير، تسليم…) بتوقيت القاهرة.",
     inputSchema: z.object({
@@ -277,7 +278,6 @@ export function makeTools(ctx: ToolCtx) {
       time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("HH:MM بنظام 24 ساعة"),
       client: z.string().optional(),
     }),
-    eager_input_streaming: true,
     run: async (a) => {
       const d = await data();
       const c = a.client ? findClient(d, a.client) : null;
@@ -288,11 +288,10 @@ export function makeTools(ctx: ToolCtx) {
     },
   });
 
-  const setStatus = betaZodTool({
+  const setStatus = tool({
     name: "update_task_status",
     description: "تغيير حالة مهمة موجودة (مثل: تم التسليم). ابحث بالعنوان، ويُفضّل مع اسم العميل.",
     inputSchema: z.object({ title: z.string().min(1), client: z.string().optional(), status: z.enum(["todo", "doing", "review", "done"]) }),
-    eager_input_streaming: true,
     run: async (a) => {
       const d = await data();
       const c = a.client ? findClient(d, a.client) : null;

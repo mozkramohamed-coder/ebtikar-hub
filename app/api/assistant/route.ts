@@ -1,14 +1,41 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { ApiError, GoogleGenAI, type Content, type Part } from "@google/genai";
 import { z } from "zod";
+import { toJSONSchema } from "zod/v4";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase/server";
-import { makeTools, TOOL_LABELS } from "@/lib/ai-tools";
+import { makeTools, TOOL_LABELS, type AiTool } from "@/lib/ai-tools";
 import { fmtDateFull, fmtWeekday, todayCairo } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const MODEL = "claude-opus-5-5";
+// يمكن تغييره من متغير البيئة GEMINI_MODEL دون تعديل الكود
+const MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
+const MAX_TURNS = 8;
+const BLOCKED = new Set(["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"]);
+
+/** مخطط JSON لمدخلات الأداة (بدون الحقول التي لا يحتاجها النموذج) */
+function jsonSchema(s: AiTool["inputSchema"]) {
+  const { $schema: _, ...rest } = toJSONSchema(s) as Record<string, unknown>;
+  return rest;
+}
+
+/** يتحقق من المدخلات قبل التنفيذ، ويحوّل أي خطأ إلى رسالة يفهمها النموذج */
+async function runTool(t: AiTool | undefined, args: unknown): Promise<Record<string, unknown>> {
+  if (!t) return { error: "أداة غير معروفة." };
+  const input = t.inputSchema.safeParse(args ?? {});
+  if (!input.success) return { error: `مدخلات غير صالحة: ${input.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("؛ ")}` };
+  try {
+    const out = await t.run(input.data);
+    try {
+      return { output: JSON.parse(out) };
+    } catch {
+      return { output: out };
+    }
+  } catch (e) {
+    return { error: (e as Error).message || "تعذّر التنفيذ." };
+  }
+}
 
 const Body = z.object({
   messages: z
@@ -45,8 +72,8 @@ export async function POST(req: Request) {
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success || parsed.data.messages.at(-1)?.role !== "user") return Response.json({ error: "رسالة غير صالحة." }, { status: 400 });
 
-  if (!process.env.ANTHROPIC_API_KEY)
-    return Response.json({ error: "المساعد الذكي غير مفعّل بعد. أضف مفتاح ANTHROPIC_API_KEY في إعدادات الخادم." }, { status: 503 });
+  if (!process.env.GEMINI_API_KEY)
+    return Response.json({ error: "المساعد الذكي غير مفعّل بعد. أضف مفتاح GEMINI_API_KEY في إعدادات الخادم." }, { status: 503 });
 
   // حد يومي لكل مستخدم (يُحسب في قاعدة البيانات)
   const limit = Number(process.env.AI_DAILY_LIMIT || 60);
@@ -63,8 +90,17 @@ export async function POST(req: Request) {
 
   let changed = false;
   const tools = makeTools({ sb, userId: user.id, changed: () => (changed = true) });
-  const client = new Anthropic();
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const enc = new TextEncoder();
+
+  const config = {
+    systemInstruction: system(name, todayCairo()),
+    maxOutputTokens: 8000,
+    abortSignal: req.signal,
+    tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: jsonSchema(t.inputSchema) })) }],
+  };
+  const contents: Content[] = history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
 
   const stream = new ReadableStream<Uint8Array>({
     async start(ctrl) {
@@ -75,60 +111,69 @@ export async function POST(req: Request) {
           /* أُغلق الاتصال */
         }
       };
-      const params = {
-        model: MODEL,
-        max_tokens: 8000,
-        max_iterations: 8,
-        stream: true as const,
-        thinking: { type: "adaptive" as const },
-        output_config: { effort: "medium" as const },
-        // عند رفض النموذج، يعيد الخادم المحاولة تلقائيًا بنموذج بديل مناسب
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default" as const,
-        system: system(name, todayCairo()),
-        tools,
-        messages: history.map((m) => ({ role: m.role, content: m.content })),
-      };
-      let runner = client.beta.messages.toolRunner(params, { signal: req.signal });
       let stop: string | undefined;
       try {
-        for (let attempt = 0; ; attempt++) {
-          try {
-            for await (const turn of runner) {
-              for await (const ev of turn) {
-                if (ev.type === "content_block_start" && ev.content_block.type === "tool_use") send({ t: "tool", v: TOOL_LABELS[ev.content_block.name] ?? "يعمل" });
-                if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") send({ t: "text", v: ev.delta.text });
+        for (let turn = 0; ; turn++) {
+          if (turn >= MAX_TURNS) throw new Error("TOO_MANY_STEPS");
+          // نعيد محاولة الدور مرتين كحد أقصى إذا انقطع قبل أن يصل منه أي نص
+          let parts: Part[] = [];
+          for (let attempt = 0; ; attempt++) {
+            parts = [];
+            let streamed = false;
+            try {
+              const res = await ai.models.generateContentStream({ model: MODEL, contents, config });
+              for await (const chunk of res) {
+                const cand = chunk.candidates?.[0];
+                if (cand?.finishReason) stop = cand.finishReason;
+                for (const p of cand?.content?.parts ?? []) {
+                  parts.push(p); // نحفظ الأجزاء كما هي (ومعها توقيعات التفكير) لإرسالها في الدور التالي
+                  if (p.thought) continue;
+                  if (p.text) {
+                    streamed = true;
+                    send({ t: "text", v: p.text });
+                  }
+                }
+                if (chunk.promptFeedback?.blockReason) stop = "SAFETY";
               }
-              const msg = await turn.finalMessage();
-              attempt = 0;
-              stop = msg.stop_reason ?? undefined;
-              if (msg.stop_reason === "max_tokens" && msg.content.some((b) => b.type === "tool_use")) throw new Error("TRUNCATED");
-              if (msg.stop_reason === "refusal") break;
+              break;
+            } catch (err) {
+              if (req.signal.aborted || err instanceof ApiError || streamed || attempt >= 2) throw err;
             }
-            break;
-          } catch (err) {
-            // انقطاع أثناء البث أو مدخلات أداة غير قابلة للقراءة: نعيد الدور مرتين كحد أقصى
-            if (req.signal.aborted || err instanceof Anthropic.APIError || (err as Error).message === "TRUNCATED" || attempt >= 2) throw err;
-            runner = client.beta.messages.toolRunner({ ...runner.params }, { signal: req.signal });
           }
+
+          const calls = parts.filter((p) => p.functionCall);
+          if (!calls.length) break;
+          contents.push({ role: "model", parts });
+
+          const responses: Part[] = [];
+          for (const { functionCall: fc } of calls) {
+            const t = byName.get(fc!.name ?? "");
+            if (t) send({ t: "tool", v: TOOL_LABELS[t.name] ?? "يعمل" });
+            responses.push({ functionResponse: { id: fc!.id, name: fc!.name, response: await runTool(t, fc!.args) } });
+          }
+          contents.push({ role: "user", parts: responses });
         }
-        if (stop === "refusal") send({ t: "text", v: "\n\nعذرًا، لا أستطيع المساعدة في هذا الطلب." });
+        if (stop && BLOCKED.has(stop)) send({ t: "text", v: "\n\nعذرًا، لا أستطيع المساعدة في هذا الطلب." });
+        if (stop === "MAX_TOKENS") send({ t: "text", v: "\n\n(توقف الرد لأنه طويل. اطلب الباقي في رسالة جديدة.)" });
         if (changed) send({ t: "changed" });
         send({ t: "done", stop });
       } catch (err) {
         if (req.signal.aborted) return;
-        console.error("[assistant]", err instanceof Anthropic.APIError ? `${err.status} ${err.message}` : err);
-        const status = err instanceof Anthropic.APIError ? err.status : 0;
+        const status = err instanceof ApiError ? err.status : 0;
+        const msg = (err as Error).message ?? "";
+        console.error("[assistant]", status, msg);
         send({
           t: "error",
           v:
-            status === 429 || status === 529
-              ? "المساعد مشغول حاليًا. حاول بعد دقيقة."
-              : status === 401
-                ? "مفتاح المساعد الذكي غير صالح. راجع إعدادات الخادم."
-                : (err as Error).message === "TRUNCATED"
-                  ? "الطلب أطول من اللازم. جرّب تقسيمه إلى طلبات أصغر."
-                  : "حدث خطأ أثناء الرد. حاول مرة أخرى.",
+            status === 429
+              ? "وصلت لحد الاستخدام المجاني للمساعد الآن. حاول بعد دقيقة، أو غدًا إن كان الحد اليومي قد انتهى."
+              : status === 503 || status === 500
+                ? "المساعد مشغول حاليًا. حاول بعد دقيقة."
+                : (status === 400 || status === 401 || status === 403) && /api key|permission|unauth/i.test(msg)
+                  ? "مفتاح المساعد الذكي غير صالح. راجع إعدادات الخادم."
+                  : msg === "TOO_MANY_STEPS"
+                    ? "الطلب يحتاج خطوات كثيرة. جرّب تقسيمه إلى طلبات أصغر."
+                    : "حدث خطأ أثناء الرد. حاول مرة أخرى.",
         });
         if (changed) send({ t: "changed" });
       } finally {
