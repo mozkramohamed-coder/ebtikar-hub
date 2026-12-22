@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { BellRing, Download, Loader2, Share, SquarePlus, X } from "lucide-react";
-import { cleanKey } from "@/lib/vapid";
+import { cleanKey, publicKeyBytes, pushErrorText } from "@/lib/vapid";
+import { toast } from "./toast";
 import { Mark } from "./ui";
 
 interface BIPEvent extends Event {
@@ -19,34 +20,65 @@ export const isStandalone = () =>
 const isIOS = () => typeof navigator !== "undefined" && /iPhone|iPad|iPod/.test(navigator.userAgent);
 const PUSH_KEY = cleanKey(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY);
 /** الخادم جاهز لإرسال الإشعارات. إن لم يكن، فلا نطلب من المستخدم إذنًا بلا فائدة */
-export const pushReady = PUSH_KEY.length > 0;
+const PUSH_BYTES = publicKeyBytes(PUSH_KEY);
+export const pushReady = !!PUSH_BYTES;
+/** المفتاح موجود لكنه منسوخ خطأ */
+export const pushKeyBroken = !!PUSH_KEY && !PUSH_BYTES;
 export const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-
-function b64ToUint8(b64: string) {
-  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
-  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
-}
 
 /** يطلب الإذن ويسجّل اشتراك الجهاز لدى الخادم. يرجّع رسالة خطأ أو null */
 export async function enablePush(): Promise<string | null> {
   if (!pushSupported()) return isIOS() ? "على الآيفون: ثبّت التطبيق على الشاشة الرئيسية أولًا ثم فعّل الإشعارات من داخله." : "هذا المتصفح لا يدعم الإشعارات.";
-  if (!pushReady) return "إشعارات الجوال غير متاحة حاليًا.";
+  if (!PUSH_BYTES) return PUSH_KEY ? pushErrorText("InvalidAccessError") : "إشعارات الجوال غير متاحة حاليًا.";
   const perm = await Notification.requestPermission();
   if (perm !== "granted") return "لم يُسمح بالإشعارات. يمكنك تفعيلها من إعدادات المتصفح للموقع.";
-  const reg = await navigator.serviceWorker.ready;
-  const key = b64ToUint8(PUSH_KEY);
-  let sub = await reg.pushManager.getSubscription();
-  // اشتراك بمفتاح قديم لا تصله إشعارات الخادم؛ يُستبدل
-  const old = sub?.options.applicationServerKey;
-  if (sub && old && !new Uint8Array(old).every((b, i) => b === key[i])) {
-    await sub.unsubscribe();
-    sub = null;
+
+  let sub: PushSubscription;
+  try {
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise<null>((r) => setTimeout(() => r(null), 10000))]);
+    if (!reg) return "لم يكتمل تجهيز التطبيق في المتصفح. أعد تحميل الصفحة وحاول مرة أخرى.";
+    sub = await subscribe(reg, PUSH_BYTES);
+  } catch (e) {
+    console.error("[push]", e);
+    return pushErrorText((e as Error).name, "brave" in navigator);
   }
-  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-  const res = await fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub) });
+  const res = await fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub) }).catch(() => null);
+  if (!res) return "تعذّر الاتصال بالخادم. تحقق من الشبكة وحاول مرة أخرى.";
   return res.ok ? null : "تعذّر تسجيل الجهاز. حاول مرة أخرى.";
 }
+
+async function subscribe(reg: ServiceWorkerRegistration, key: Uint8Array<ArrayBuffer>) {
+  const now = await reg.pushManager.getSubscription();
+  // اشتراك بمفتاح قديم لا تصله إشعارات الخادم؛ يُستبدل
+  const old = now?.options.applicationServerKey;
+  if (now && (!old || new Uint8Array(old).every((b, i) => b === key[i]))) return now;
+  await now?.unsubscribe();
+  const run = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  try {
+    return await run();
+  } catch (e) {
+    if ((e as Error).name !== "AbortError") throw e;
+    await new Promise((r) => setTimeout(r, 1500)); // خدمة المتصفح تتعثر أحيانًا أول مرة
+    return run();
+  }
+}
+
+/** يرسل إشعارًا تجريبيًا لأجهزة المستخدم ويقول ما حدث فعلًا */
+export async function sendTestPush() {
+  const r = await fetch("/api/push/test", { method: "POST" }).catch(() => null);
+  if (r?.ok) return toast("أُرسل إشعار تجريبي، سيظهر خلال لحظات");
+  toast(
+    !r
+      ? "تعذّر الاتصال. تحقق من الشبكة."
+      : r.status === 500
+        ? "مفتاحا الإشعارات على الخادم غير متطابقين أو أحدهما غير صحيح. أضفهما من جديد معًا."
+        : r.status === 502
+          ? "لم يصل الإشعار إلى جهازك. أوقف الإشعارات على هذا الجهاز ثم فعّلها من جديد."
+          : "إشعارات الجوال غير متاحة حاليًا.",
+    "bad",
+  );
+}
+export const TEST_ACTION = { label: "جرّبها الآن", run: () => void sendTestPush() };
 
 export async function disablePush() {
   if (!pushSupported()) return;
@@ -174,7 +206,10 @@ export function PwaPrompts() {
                     const e = await enablePush().catch(() => "تعذّر تفعيل الإشعارات.");
                     setBusy(false);
                     if (e) setErr(e);
-                    else setMode(null);
+                    else {
+                      setMode(null);
+                      toast("تم تفعيل الإشعارات على هذا الجهاز", "ok", TEST_ACTION);
+                    }
                   }}
                 >
                   {busy ? <Loader2 className="size-4 animate-spin" /> : <BellRing className="size-4" />} السماح بالإشعارات

@@ -61,9 +61,17 @@ test("الموعد: وقت بصيغة ٢٤ ساعة", () => {
 });
 
 test("مفاتيح الإشعارات تُنظَّف مما يُنسخ معها", async () => {
-  const { cleanKey, vapidSubject } = await import("../lib/vapid.ts");
+  const { cleanKey, publicKeyBytes, pushErrorText, vapidSubject } = await import("../lib/vapid.ts");
   assert.equal(cleanKey(' "abc-_1="\n'), "abc-_1");
   assert.equal(cleanKey(undefined), "");
+  assert.equal(cleanKey("VAPID_PRIVATE_KEY=abc"), "abc");
+  const { createECDH } = await import("node:crypto");
+  const pair = createECDH("prime256v1");
+  pair.generateKeys();
+  const pub = pair.getPublicKey("base64url");
+  assert.deepEqual(Buffer.from(publicKeyBytes(pub)!), pair.getPublicKey());
+  for (const bad of ["", pub.slice(0, 80), pair.getPrivateKey("base64url"), "مفتاح", `C${pub.slice(1)}`]) assert.equal(publicKeyBytes(bad), null);
+  assert.match(pushErrorText("AbortError", true), /Brave/);
   assert.equal(vapidSubject("a@b.co"), "mailto:a@b.co");
   assert.equal(vapidSubject("https://example.com"), "https://example.com");
 });

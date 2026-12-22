@@ -1,4 +1,5 @@
 import "server-only";
+import { createECDH } from "node:crypto";
 import * as webpush from "web-push";
 import { after } from "next/server";
 import { supabaseAdmin } from "./supabase/admin";
@@ -21,13 +22,17 @@ export interface Notice {
 }
 
 let vapidReady: boolean | null = null;
-function vapid(): boolean {
+/** المفتاحان موجودان وصحيحان ومن الزوج نفسه */
+export function vapid(): boolean {
   if (vapidReady !== null) return vapidReady;
   const pub = cleanKey(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY);
   const priv = cleanKey(process.env.VAPID_PRIVATE_KEY);
   vapidReady = false;
   if (pub && priv) {
     try {
+      const pair = createECDH("prime256v1");
+      pair.setPrivateKey(Buffer.from(priv, "base64url"));
+      if (pair.getPublicKey("base64url") !== pub) throw new Error("المفتاح العام لا يخص المفتاح الخاص");
       webpush.setVapidDetails(vapidSubject(process.env.VAPID_SUBJECT), pub, priv);
       vapidReady = true;
     } catch (e) {

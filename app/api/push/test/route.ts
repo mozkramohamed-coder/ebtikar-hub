@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseServer } from "@/lib/supabase/server";
-import { notify } from "@/lib/notify";
+import { notify, vapid } from "@/lib/notify";
 
 /** إشعار تجريبي لكل أجهزة المستخدم */
 export async function POST() {
@@ -10,6 +10,7 @@ export async function POST() {
   } = await sb.auth.getUser();
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.VAPID_PRIVATE_KEY) return NextResponse.json({ error: "not_configured" }, { status: 503 });
+  if (!vapid()) return NextResponse.json({ error: "bad_keys" }, { status: 500 });
   const r = await notify({
     userId: user.id,
     kind: "test",

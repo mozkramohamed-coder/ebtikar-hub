@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { BellRing, Loader2, Mail, Send, Smartphone } from "lucide-react";
 import { savePrefs } from "@/app/notify-actions";
-import { disablePush, enablePush, isStandalone, pushReady, pushSupported } from "./pwa";
+import { disablePush, enablePush, isStandalone, pushKeyBroken, pushReady, pushSupported, sendTestPush, TEST_ACTION } from "./pwa";
 import { toast } from "./toast";
 
 function Toggle({ on, onChange, label, hint, icon: Icon }: { on: boolean; onChange: (v: boolean) => void; label: string; hint: string; icon: typeof Mail }) {
@@ -60,10 +60,10 @@ export function NotificationSettings({ initial }: { initial: { notify_email: boo
         </p>
         <p className="mt-1 text-sm leading-6 text-ink-2">
           {device === "on" && "مفعّلة: ستصلك الإشعارات حتى لو كان التطبيق مغلقًا."}
-          {device === "off" && "غير مفعّلة على هذا الجهاز."}
+          {device === "off" && "غير مفعّلة على هذا الجهاز. بعد تفعيلها يظهر هنا زر لإرسال إشعار تجريبي."}
           {device === "denied" && "منعت الإشعارات لهذا الموقع. افتح إعدادات المتصفح ← إعدادات الموقع ← الإشعارات ← سماح، ثم أعد تحميل الصفحة."}
           {device === "ios-install" && "على الآيفون: من Safari اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية»، وافتح التطبيق من هناك لتفعيل الإشعارات (iOS 16.4 أو أحدث)."}
-          {device === "not-ready" && "إشعارات الجوال غير متاحة حاليًا. تصلك التنبيهات داخل المنصة وبالبريد."}
+          {device === "not-ready" && `${pushKeyBroken ? "مفتاح الإشعارات العام على الخادم غير صحيح." : "إشعارات الجوال غير متاحة حاليًا."} تصلك التنبيهات داخل المنصة وبالبريد.`}
           {device === "unsupported" && "هذا المتصفح لا يدعم الإشعارات. جرّب Chrome أو Edge أو Safari الحديث."}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -78,7 +78,7 @@ export function NotificationSettings({ initial }: { initial: { notify_email: boo
                 if (e) toast(e, "bad");
                 else {
                   setDevice("on");
-                  toast("تم تفعيل الإشعارات على هذا الجهاز");
+                  toast("تم تفعيل الإشعارات على هذا الجهاز", "ok", TEST_ACTION);
                 }
               }}
             >
@@ -92,9 +92,8 @@ export function NotificationSettings({ initial }: { initial: { notify_email: boo
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
-                  const r = await fetch("/api/push/test", { method: "POST" }).catch(() => null);
+                  await sendTestPush();
                   setBusy(false);
-                  toast(!r ? "تعذّر الاتصال. تحقق من الشبكة." : r.ok ? "أُرسل إشعار تجريبي، تحقق من الإشعارات" : r.status === 502 ? "لم يصل الإشعار إلى جهازك. أوقف الإشعارات على هذا الجهاز ثم فعّلها من جديد." : "إشعارات الجوال غير متاحة حاليًا.", r?.ok ? "ok" : "bad");
                 }}
               >
                 <Send className="size-4" /> إرسال إشعار تجريبي
