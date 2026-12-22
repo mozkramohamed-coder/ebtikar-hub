@@ -59,3 +59,11 @@ test("الموعد: وقت بصيغة ٢٤ ساعة", () => {
   assert.equal(appointmentSchema.safeParse({ title: "اجتماع", date: "2026-12-20", time: "١٤:٣٠" }).success, true);
   assert.equal(appointmentSchema.safeParse({ title: "اجتماع", date: "2026-12-20", time: "25:00" }).success, false);
 });
+
+test("مفاتيح الإشعارات تُنظَّف مما يُنسخ معها", async () => {
+  const { cleanKey, vapidSubject } = await import("../lib/vapid.ts");
+  assert.equal(cleanKey(' "abc-_1="\n'), "abc-_1");
+  assert.equal(cleanKey(undefined), "");
+  assert.equal(vapidSubject("a@b.co"), "mailto:a@b.co");
+  assert.equal(vapidSubject("https://example.com"), "https://example.com");
+});

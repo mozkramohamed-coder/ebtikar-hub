@@ -2,6 +2,7 @@ import "server-only";
 import * as webpush from "web-push";
 import { after } from "next/server";
 import { supabaseAdmin } from "./supabase/admin";
+import { cleanKey, vapidSubject } from "./vapid";
 import { emailHtml, sendEmail, type EmailLine } from "./email";
 
 export interface Notice {
@@ -22,10 +23,18 @@ export interface Notice {
 let vapidReady: boolean | null = null;
 function vapid(): boolean {
   if (vapidReady !== null) return vapidReady;
-  const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-  const priv = process.env.VAPID_PRIVATE_KEY;
-  if (pub && priv) webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:notifications@ebtikar.app", pub, priv);
-  vapidReady = !!(pub && priv);
+  const pub = cleanKey(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY);
+  const priv = cleanKey(process.env.VAPID_PRIVATE_KEY);
+  vapidReady = false;
+  if (pub && priv) {
+    try {
+      webpush.setVapidDetails(vapidSubject(process.env.VAPID_SUBJECT), pub, priv);
+      vapidReady = true;
+    } catch (e) {
+      // مفتاح غير صالح يوقف إشعارات الجوال فقط، ولا يمنع البريد والإشعارات داخل المنصة
+      console.error("[push] مفاتيح VAPID غير صالحة:", (e as Error).message);
+    }
+  }
   return vapidReady;
 }
 

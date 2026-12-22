@@ -17,5 +17,6 @@ export async function POST() {
     body: "هكذا ستصلك تذكيرات المهام والمواعيد والدفعات حتى لو كان التطبيق مغلقًا.",
     url: "/notifications",
   });
+  if (!r.pushed) return NextResponse.json({ error: "not_delivered" }, { status: 502 });
   return NextResponse.json({ ok: true, pushed: r.pushed });
 }

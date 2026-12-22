@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BellRing, Download, Loader2, Share, SquarePlus, X } from "lucide-react";
+import { cleanKey } from "@/lib/vapid";
 import { Mark } from "./ui";
 
 interface BIPEvent extends Event {
@@ -16,6 +17,9 @@ const snooze = (key: string, days: number) => localStorage.setItem(key, String(D
 export const isStandalone = () =>
   typeof window !== "undefined" && (window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
 const isIOS = () => typeof navigator !== "undefined" && /iPhone|iPad|iPod/.test(navigator.userAgent);
+const PUSH_KEY = cleanKey(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY);
+/** الخادم جاهز لإرسال الإشعارات. إن لم يكن، فلا نطلب من المستخدم إذنًا بلا فائدة */
+export const pushReady = PUSH_KEY.length > 0;
 export const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 function b64ToUint8(b64: string) {
@@ -27,12 +31,19 @@ function b64ToUint8(b64: string) {
 /** يطلب الإذن ويسجّل اشتراك الجهاز لدى الخادم. يرجّع رسالة خطأ أو null */
 export async function enablePush(): Promise<string | null> {
   if (!pushSupported()) return isIOS() ? "على الآيفون: ثبّت التطبيق على الشاشة الرئيسية أولًا ثم فعّل الإشعارات من داخله." : "هذا المتصفح لا يدعم الإشعارات.";
-  const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-  if (!key) return "الإشعارات غير مفعّلة على الخادم بعد (مفاتيح VAPID).";
+  if (!pushReady) return "إشعارات الجوال غير متاحة حاليًا.";
   const perm = await Notification.requestPermission();
   if (perm !== "granted") return "لم يُسمح بالإشعارات. يمكنك تفعيلها من إعدادات المتصفح للموقع.";
   const reg = await navigator.serviceWorker.ready;
-  const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToUint8(key) }));
+  const key = b64ToUint8(PUSH_KEY);
+  let sub = await reg.pushManager.getSubscription();
+  // اشتراك بمفتاح قديم لا تصله إشعارات الخادم؛ يُستبدل
+  const old = sub?.options.applicationServerKey;
+  if (sub && old && !new Uint8Array(old).every((b, i) => b === key[i])) {
+    await sub.unsubscribe();
+    sub = null;
+  }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   const res = await fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub) });
   return res.ok ? null : "تعذّر تسجيل الجهاز. حاول مرة أخرى.";
 }
@@ -65,6 +76,7 @@ export function PwaPrompts() {
         setMode(isIOS() ? "ios" : "install");
         return;
       }
+      if (!pushReady) return;
       if (pushSupported() && Notification.permission === "default" && !snoozed("eb-push-snooze")) setMode("push");
       else if (pushSupported() && Notification.permission === "granted") {
         // تأكيد التسجيل لو الاشتراك موجود محليًا وغير محفوظ (مثلًا بعد تبديل الحساب)
@@ -79,7 +91,7 @@ export function PwaPrompts() {
       setBip(e as BIPEvent);
     };
     window.addEventListener("beforeinstallprompt", onBip);
-    const onInstalled = () => setMode(pushSupported() && Notification.permission === "default" ? "push" : null);
+    const onInstalled = () => setMode(pushReady && pushSupported() && Notification.permission === "default" ? "push" : null);
     window.addEventListener("appinstalled", onInstalled);
     const t = setTimeout(decide, 1200); // لا نزعج المستخدم لحظة فتح الصفحة
     return () => {
@@ -93,7 +105,7 @@ export function PwaPrompts() {
 
   const close = (key: string, days: number) => {
     snooze(key, days);
-    setMode(key === "eb-install-snooze" && pushSupported() && Notification.permission === "default" && !snoozed("eb-push-snooze") ? "push" : null);
+    setMode(key === "eb-install-snooze" && pushReady && pushSupported() && Notification.permission === "default" && !snoozed("eb-push-snooze") ? "push" : null);
   };
 
   return (
