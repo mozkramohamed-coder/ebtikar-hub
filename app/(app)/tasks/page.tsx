@@ -1,4 +1,4 @@
-import { Download, KanbanSquare, List, ListChecks } from "lucide-react";
+import { Download, KanbanSquare, List, ListChecks, Rows3 } from "lucide-react";
 import { getData } from "@/lib/data";
 import { allTypes, STATUS_LABELS, STATUS_ORDER, typeLabel } from "@/lib/constants";
 import { addDays, diffDays, fmtDate, fmtNum, fmtWeekday } from "@/lib/format";
@@ -58,9 +58,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         subtitle={list.length ? `${count(list.length, "task")}${byDays ? (list.length === 1 ? " مفتوحة" : list.length === 2 ? " مفتوحتان" : " مفتوحة") : ""}` : "كل شغلك مرتب حسب موعده"}
         actions={
           <>
-            <a href={`/api/export/tasks?${taskFilterQuery(board ? { ...f, status: "all" } : f)}`} className="btn btn-secondary" download>
-              <Download className="size-[18px]" aria-hidden /> تصدير إكسل
+            <a href={`/api/export/tasks?${taskFilterQuery(board ? { ...f, status: "all" } : f)}`} className="btn btn-secondary max-sm:!flex-none max-sm:!px-3" download title="تصدير إكسل">
+              <Download className="size-[18px]" aria-hidden /> <span className="max-sm:sr-only">تصدير إكسل</span>
             </a>
+            <Link href="/tasks/bulk" className="btn btn-secondary">
+              <Rows3 className="size-[18px]" aria-hidden /> إضافة مجمّعة
+            </Link>
             <AddButton kind="task" />
           </>
         }
@@ -103,7 +106,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
             icon={ListChecks}
             title={filtered ? "لا مهام تطابق التصفية" : "لا مهام هنا"}
             text={f.q ? "جرّب كلمة أخرى أو امسح البحث." : filtered ? "غيّر التصفية أو امسحها لترى باقي المهام." : "أضف مهمة وحدّد موعدها، ونذكّرك بها قبل أن تتأخر."}
-            action={!filtered && <AddButton kind="task" />}
+            action={!filtered && <div className="flex flex-wrap justify-center gap-2"><AddButton kind="task" /><Link href="/tasks/bulk" className="btn btn-secondary"><Rows3 className="size-[18px]" aria-hidden /> إضافة مجمّعة</Link></div>}
           />
         </div>
       ) : board ? (

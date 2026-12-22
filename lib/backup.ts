@@ -41,7 +41,7 @@ export const METHOD_IN: Record<string, "cash" | "vodafone" | "instapay" | "bank"
 
 type Cell = ExcelJS.CellValue;
 
-const str = (v: Cell): string => {
+export const str = (v: Cell): string => {
   if (v === null || v === undefined) return "";
   if (v instanceof Date) return v.toISOString();
   if (typeof v === "object") {

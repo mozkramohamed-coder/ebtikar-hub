@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 export interface MenuItem {
@@ -19,6 +19,11 @@ export function Menu({ label, items, className = "icon-btn", title, children, di
   const btn = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false); // العناصر تُرسم عند الفتح فقط، فلا تثقل القوائم الطويلة
+
+  // المتصفح يفتح القائمة وحده لو ضُغط الزر قبل اكتمال تحميل الصفحة؛ نرسم عناصرها حينها
+  useEffect(() => {
+    if (pop.current?.matches(":popover-open")) setOpen(true);
+  }, []);
 
   const place = () => {
     const b = btn.current!.getBoundingClientRect();

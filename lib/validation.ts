@@ -42,7 +42,7 @@ const optText = (label: string, max: number) =>
     .pipe(z.string().max(max, `${label} يجب ألا يتجاوز ${max} حرفًا`))
     .transform((v) => v || null);
 
-const amount = (label: string, { min = 0, required = true } = {}) =>
+const amount = (label: string, { min = 0, max = 10_000_000, required = true } = {}) =>
   z
     .string()
     .optional()
@@ -51,7 +51,7 @@ const amount = (label: string, { min = 0, required = true } = {}) =>
     .refine((v) => v === "" || /^\d+(\.\d{1,2})?$/.test(v), `${label} يجب أن يكون رقمًا صحيحًا (حتى منزلتين عشريتين)`)
     .transform((v) => (v === "" ? 0 : Number(v)))
     .refine((n) => n >= min, min > 0 ? `${label} يجب أن يكون أكبر من صفر` : `${label} لا يمكن أن يكون سالبًا`)
-    .refine((n) => n <= 10_000_000, `${label} أكبر من المسموح`);
+    .refine((n) => n <= max, `${label} أكبر من المسموح`);
 
 const date = (label: string, required = false) =>
   z
@@ -139,7 +139,7 @@ export const taskSchema = z.object({
   type: text("نوع المهمة", 40),
   status: z.enum(["todo", "doing", "review", "done"]).default("todo"),
   price: amount("السعر", { required: false }),
-  hours: amount("الساعات", { required: false }),
+  hours: amount("الساعات", { required: false, max: 9999 }),
   due_date: date("الموعد النهائي"),
   notes: optText("الملاحظات", 2000),
 });

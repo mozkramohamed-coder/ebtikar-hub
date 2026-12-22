@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Archive, ArchiveRestore, EllipsisVertical, FileText, MessageCircle, Pencil, ReceiptText, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, EllipsisVertical, FileText, MessageCircle, Pencil, ReceiptText, Rows3, Trash2 } from "lucide-react";
 import { archiveClient, deleteClient } from "@/app/actions";
 import { waLink } from "@/lib/whatsapp";
 import type { Client } from "@/lib/types";
@@ -31,6 +31,7 @@ export function ClientActions({ client, waText }: { client: Client; waText: stri
         label="خيارات العميل"
         className="icon-btn !size-9 border border-line-2"
         items={[
+          { label: "إضافة عدة مهام", icon: Rows3, href: `/tasks/bulk?client=${client.id}` },
           { label: "كشف حساب", icon: FileText, href: `/reports?client=${client.id}&period=all` },
           { label: "كشف مستحقات", icon: ReceiptText, href: `/clients/${client.id}/invoice` },
           { label: client.archived ? "إلغاء الأرشفة" : "أرشفة", icon: client.archived ? ArchiveRestore : Archive, onSelect: () => archive(!client.archived) },

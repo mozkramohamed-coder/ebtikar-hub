@@ -95,7 +95,7 @@ export function Palette() {
       ...(q.trim() ? clients.filter((c) => has(c.name)).slice(0, 6).map((c) => ({ key: `c${c.id}`, group: "العملاء", title: c.name, hint: c.hidden ? "مؤرشف" : undefined, icon: Users, run: go(`/clients/${c.id}`) })) : []),
       ...remote.tasks.filter(live).map((t) => ({ key: `t${t.id}`, group: "المهام", title: t.title, hint: t.hint, icon: ListChecks, run: () => openForm({ kind: "task", item: t.item }) })),
       ...remote.packages.filter(live).map((k) => ({ key: `k${k.id}`, group: "الباقات", title: k.title, hint: k.hint, icon: Package, run: go(`/clients/${k.client}`) })),
-      ...QUICK_ADD.filter((a) => has(`${a.label} إضافة`)).map((a) => ({ key: `a${a.kind}`, group: "إضافة سريعة", title: a.label, icon: Plus, run: () => openForm({ kind: a.kind }) })),
+      ...QUICK_ADD.filter((a) => has(`${a.label} إضافة${a.href ? " إكسل ملف مجمعة" : ""}`)).map((a) => ({ key: `a${a.label}`, group: "إضافة سريعة", title: a.label, icon: Plus, run: a.kind ? () => openForm({ kind: a.kind }) : go(a.href) })),
       ...ALL_PAGES.filter((p) => has(p.label)).map((p) => ({ key: p.href, group: "الصفحات", title: p.label, icon: p.icon, run: go(p.href) })),
     ];
   }, [q, remote, clients, router]);

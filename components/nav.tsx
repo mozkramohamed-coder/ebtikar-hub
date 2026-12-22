@@ -16,7 +16,7 @@ interface Counts {
   unread: number;
 }
 const active = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
-const quick = QUICK_ADD.map((a) => ({ label: a.label, icon: a.icon, onSelect: () => openForm({ kind: a.kind }) }));
+const quick = QUICK_ADD.map((a) => ({ label: a.label, icon: a.icon, ...(a.kind ? { onSelect: () => openForm({ kind: a.kind }) } : { href: a.href }) }));
 
 function NavList({ onNavigate, counts }: { onNavigate?: () => void; counts: Counts }) {
   const path = usePathname();

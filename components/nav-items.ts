@@ -1,4 +1,4 @@
-import { Bell, CalendarDays, CalendarPlus, ChartColumn, HandCoins, LayoutGrid, ListChecks, ListPlus, Package, PackagePlus, Receipt, ReceiptText, Settings, UserPlus, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Bell, CalendarDays, CalendarPlus, ChartColumn, HandCoins, LayoutGrid, ListChecks, ListPlus, Package, PackagePlus, Receipt, ReceiptText, Rows3, Settings, UserPlus, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { FormKind } from "./form-host";
 
 export const NAV: { href: string; label: string; icon: LucideIcon }[] = [
@@ -13,8 +13,9 @@ export const NAV: { href: string; label: string; icon: LucideIcon }[] = [
 ];
 export const ALL_PAGES = [...NAV, { href: "/notifications", label: "الإشعارات", icon: Bell }, { href: "/settings", label: "الإعدادات", icon: Settings }];
 
-export const QUICK_ADD: { kind: FormKind; label: string; icon: LucideIcon }[] = [
+export const QUICK_ADD: ({ label: string; icon: LucideIcon } & ({ kind: FormKind; href?: undefined } | { kind?: undefined; href: string }))[] = [
   { kind: "task", label: "مهمة جديدة", icon: ListPlus },
+  { href: "/tasks/bulk", label: "عدة مهام دفعة واحدة", icon: Rows3 },
   { kind: "payment", label: "تسجيل دفعة", icon: HandCoins },
   { kind: "client", label: "عميل جديد", icon: UserPlus },
   { kind: "appointment", label: "موعد جديد", icon: CalendarPlus },
