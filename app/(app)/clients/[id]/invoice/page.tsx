@@ -29,8 +29,8 @@ export default async function InvoicePage({ params }: P) {
   const business = d.profile?.business_name || d.displayName;
   return (
     <>
-      <Link href={`/clients/${id}`} className="no-print mb-3 inline-flex h-9 items-center gap-1 text-sm font-semibold text-ink-2 hover:text-b-700">
-        <ArrowRight className="size-4" aria-hidden /> {c.name}
+      <Link href={`/clients/${id}`} className="no-print mb-3 inline-flex h-9 max-w-full items-center gap-1 text-sm font-semibold text-ink-2 hover:text-b-700">
+        <ArrowRight className="size-4 shrink-0" aria-hidden /> <span className="truncate">{c.name}</span>
       </Link>
       <div className="no-print">
         <PageHeader
@@ -57,11 +57,11 @@ export default async function InvoicePage({ params }: P) {
       ) : (
         <article className="card breakable mx-auto max-w-[800px] p-5 animate-rise sm:p-10 print:max-w-none print:border-0 print:p-0">
           <header className="flex items-start justify-between gap-4 border-b-2 border-navy pb-5">
-            <div>
+            <div className="min-w-0">
               <p className="text-xl font-bold sm:text-2xl">{business}</p>
               <p className="mt-1 text-sm text-ink-3">كشف مستحقات · {fmtDateFull(d.today)}</p>
             </div>
-            <Logo className="h-10 w-auto sm:h-12" />
+            <Logo className="h-10 w-auto shrink-0 sm:h-12" />
           </header>
           <div className="my-6">
             <p className="text-sm text-ink-3">إلى</p>
@@ -84,7 +84,7 @@ export default async function InvoicePage({ params }: P) {
             <tbody>
               {items.map((x) => (
                 <tr key={x.id}>
-                  <td className="td">
+                  <td className="td wrap-anywhere">
                     <span className="font-semibold">{x.title}</span>
                     <span className="block text-xs text-ink-3">{x.kind === "package" && x.status !== "done" ? "باقة جارية" : STATUS_LABELS[x.status]}</span>
                   </td>

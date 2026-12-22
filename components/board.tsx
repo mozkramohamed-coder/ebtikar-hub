@@ -36,7 +36,7 @@ export function Board({ items, today, doneHref }: { items: BoardTask[]; today: s
   };
 
   return (
-    <div className="scroll-row snap-x snap-mandatory scroll-px-4 !gap-3 !pb-3 md:grid md:grid-cols-4 md:!gap-4 md:overflow-visible">
+    <div className="scroll-row snap-x snap-mandatory scroll-px-4 !gap-3 !pb-0 max-md:items-start md:grid md:!pb-3 md:grid-cols-4 md:!gap-4 md:overflow-visible">
       {STATUS_ORDER.map((s) => {
         const col = list.filter((x) => x.task.status === s);
         const shown = s === "done" ? col.slice(0, DONE_SHOWN) : col;
@@ -45,7 +45,7 @@ export function Board({ items, today, doneHref }: { items: BoardTask[]; today: s
           <section
             key={s}
             aria-label={STATUS_LABELS[s]}
-            className={`flex w-[82vw] max-w-80 shrink-0 snap-start flex-col rounded-2xl border-2 p-3 transition-colors duration-200 md:w-auto md:max-w-none ${over === s && drag ? "border-[color:var(--color-b-400)] bg-b-50" : "border-transparent bg-surface-2"}`}
+            className={`flex w-[82vw] max-w-80 shrink-0 snap-start flex-col max-md:max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-170px)] rounded-2xl border-2 p-3 transition-colors duration-200 md:w-auto md:max-w-none ${over === s && drag ? "border-[color:var(--color-b-400)] bg-b-50" : "border-transparent bg-surface-2"}`}
             onDragOver={(e) => {
               if (!drag) return;
               e.preventDefault();
@@ -62,7 +62,7 @@ export function Board({ items, today, doneHref }: { items: BoardTask[]; today: s
               <span className="flex-1">{STATUS_LABELS[s]}</span>
               <span className="num grid h-6 min-w-6 place-items-center rounded-full bg-surface px-2 text-xs text-ink-2">{fmtNum(col.length)}</span>
             </h2>
-            <div className="flex flex-1 flex-col gap-2">
+            <div className="flex min-h-0 flex-1 flex-col gap-2 max-md:-mx-1 max-md:overflow-y-auto max-md:px-1 max-md:pb-1">
               {shown.map(({ task: t, client, remaining }) => (
                 <article
                   key={t.id}
@@ -74,7 +74,7 @@ export function Board({ items, today, doneHref }: { items: BoardTask[]; today: s
                     setDrag(t.id);
                   }}
                   onDragEnd={() => (setDrag(null), setOver(null))}
-                  className={`card cursor-grab p-3 transition duration-200 hover:shadow-[var(--shadow-lift)] active:cursor-grabbing data-[leaving=true]:scale-95 data-[leaving=true]:opacity-0 ${drag === t.id ? "rotate-1 opacity-50" : ""}`}
+                  className={`card shrink-0 cursor-grab p-3 transition duration-200 hover:shadow-[var(--shadow-lift)] active:cursor-grabbing data-[leaving=true]:scale-95 data-[leaving=true]:opacity-0 ${drag === t.id ? "rotate-1 opacity-50" : ""}`}
                 >
                   <div className="flex items-start gap-1">
                     <button type="button" className="min-w-0 flex-1 text-start leading-6 font-semibold break-words hover:text-b-700" onClick={() => openForm({ kind: "task", item: t })}>

@@ -24,7 +24,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
         <h1 className="text-2xl font-bold text-ink md:text-[28px] md:leading-10">{title}</h1>
         {subtitle && <p className="mt-0.5 text-[15px] text-ink-2">{subtitle}</p>}
       </div>
-      {actions && <div className="no-print flex w-full items-center gap-2 *:flex-1 sm:w-auto sm:*:flex-none">{actions}</div>}
+      {actions && <div className="no-print flex w-full flex-wrap items-center gap-2 *:flex-1 max-sm:[&_.btn]:px-3 max-sm:[&>form>.btn]:w-full sm:w-auto sm:*:flex-none">{actions}</div>}
     </div>
   );
 }
@@ -97,7 +97,7 @@ export function StatCard({
         )}
         <span className="text-[13px] leading-5 text-ink-2 md:text-sm">{label}</span>
       </span>
-      <span className="num mt-3 block text-[21px] font-bold leading-8 whitespace-nowrap text-ink md:text-[26px] print:text-lg">{value}</span>
+      <span className="num mt-3 block text-[21px] font-bold leading-8 text-ink sm:whitespace-nowrap md:text-[26px] print:text-lg">{value}</span>
       {hint && <span className="mt-0.5 block text-xs leading-5 text-ink-3 md:text-[13px]">{hint}</span>}
     </>
   );

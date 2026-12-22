@@ -1,5 +1,5 @@
 /* Service Worker — منصة ابتكار: إشعارات تصل والتطبيق مغلق + صفحة بديلة بدون إنترنت */
-const VERSION = "v1";
+const VERSION = "v2";
 const OFFLINE = "/offline.html";
 
 self.addEventListener("install", (e) => {

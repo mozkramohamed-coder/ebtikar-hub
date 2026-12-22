@@ -23,12 +23,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <a href="#main" className="sr-only z-[80] rounded-lg bg-navy px-4 py-2 text-white focus:not-sr-only focus:fixed focus:start-4 focus:top-4">
         تخطَّ إلى المحتوى
       </a>
-      <div className="flex min-h-dvh print:block">
+      <div className="flex min-h-dvh overflow-x-clip print:block">
         <Sidebar {...me} />
         <div className="flex min-w-0 flex-1 flex-col">
           <MobileBar {...me} />
           <KeepFresh />
-          <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1240px] flex-1 px-4 pb-32 pt-5 outline-none md:px-8 md:pt-8 lg:pb-14">
+          <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1240px] flex-1 px-4 pb-[calc(env(safe-area-inset-bottom)+92px)] pt-5 outline-none md:px-8 md:pt-8 lg:pb-14">
             {children}
           </main>
         </div>

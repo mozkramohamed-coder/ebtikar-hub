@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { BellRing, Download, Loader2, Share, SquarePlus, X } from "lucide-react";
 import { cleanKey, publicKeyBytes, pushErrorText } from "@/lib/vapid";
 import { toast } from "./toast";
-import { Mark } from "./ui";
 
 interface BIPEvent extends Event {
   prompt: () => Promise<void>;
@@ -151,9 +150,14 @@ export function PwaPrompts() {
           <X className="size-4" />
         </button>
         <div className="flex items-start gap-3 pe-6">
-          <span className="grid size-12 shrink-0 place-items-center rounded-2xl border border-line bg-white">
-            {mode === "push" ? <BellRing className="size-6 text-b-600" /> : <Mark className="size-8" />}
-          </span>
+          {mode === "push" ? (
+            <span className="grid size-12 shrink-0 place-items-center rounded-2xl border border-line bg-white">
+              <BellRing className="size-6 text-b-600" />
+            </span>
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element -- أيقونة جاهزة بمقاسها، لا تحتاج تحسينًا
+            <img src="/icons/icon-192.png?v=2" alt="" width={48} height={48} className="size-12 shrink-0" />
+          )}
           <div className="min-w-0 flex-1">
             {mode === "push" ? (
               <>

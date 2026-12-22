@@ -62,7 +62,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
               <Download className="size-[18px]" aria-hidden /> <span className="max-sm:sr-only">تصدير إكسل</span>
             </a>
             <Link href="/tasks/bulk" className="btn btn-secondary">
-              <Rows3 className="size-[18px]" aria-hidden /> إضافة مجمّعة
+              <Rows3 className="size-[18px] max-[389px]:hidden" aria-hidden /> إضافة مجمّعة
             </Link>
             <AddButton kind="task" />
           </>
@@ -70,7 +70,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       />
 
       <div className="mb-3 flex items-center gap-3">
-        <SearchBox placeholder="ابحث في المهام أو العملاء" />
+        <SearchBox placeholder="ابحث عن مهمة" />
         <div className="ms-auto">
           <Segmented
             base="/tasks"

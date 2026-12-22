@@ -66,7 +66,7 @@
 
 html { background: var(--color-page); color: var(--color-ink); scrollbar-gutter: stable; -webkit-tap-highlight-color: transparent; }
 html:has(dialog[open]) { overflow: hidden; }
-body { -webkit-font-smoothing: antialiased; }
+body { -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
 ::selection { background: var(--color-b-200); color: var(--color-navy); }
 
 /* في طبقة base حتى تتغلب عليه أنماط الحقول والأزرار (لا يغيّر الحواف) */
@@ -129,6 +129,29 @@ dialog.drawer-start[open] { transform: none; }
 [popover].menu { inset: auto; margin: 0; transition: opacity 0.16s, transform 0.2s var(--ease-out-soft), overlay 0.2s allow-discrete, display 0.2s allow-discrete; opacity: 0; transform: translateY(-6px) scale(0.98); }
 [popover].menu:popover-open { opacity: 1; transform: none; }
 @starting-style { [popover].menu:popover-open { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+
+/* ===== شاشة الفتح: داخل التطبيق المثبّت فقط، ومرة واحدة كل فتح. CSS خالصة حتى لا تعلق إن تعطّل السكربت ===== */
+.splash { display: none; }
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html:not([data-booted]) .splash {
+    position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--color-navy);
+    animation: splash-out 0.38s 1.6s ease-in forwards;
+  }
+}
+@media print { .splash { display: none !important; } }
+.splash svg { width: min(56vw, 240px); height: auto; overflow: visible; animation: splash-zoom 0.5s 1.5s cubic-bezier(0.5, 0, 0.75, 0) forwards; }
+.splash :is(.s-arrow, .s-task, .s-coin) { transform-box: fill-box; transform-origin: center; }
+.splash .s-arc { stroke-dasharray: 1; animation: splash-draw 0.75s 0.1s var(--ease-out-soft) backwards; }
+.splash .s-arrow { animation: splash-launch 0.6s 0.45s var(--ease-spring) backwards; }
+.splash .s-task { animation: splash-pop 0.5s 0.75s var(--ease-spring) backwards; }
+.splash .s-check { stroke-dasharray: 1; animation: splash-draw 0.3s 1s ease-out backwards; }
+.splash .s-coin { animation: splash-flip 0.65s 0.88s var(--ease-out-soft) backwards; }
+@keyframes splash-out { to { opacity: 0; visibility: hidden; } }
+@keyframes splash-zoom { to { transform: scale(1.18); } }
+@keyframes splash-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes splash-launch { from { opacity: 0; transform: translateY(150%) scale(0.6); } }
+@keyframes splash-pop { from { opacity: 0; transform: scale(0.3) rotate(-14deg); } }
+@keyframes splash-flip { from { opacity: 0; transform: translateY(-60%) scaleX(-1); } 45% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, ::backdrop { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; transition-delay: 0s !important; }

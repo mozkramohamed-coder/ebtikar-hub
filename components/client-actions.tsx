@@ -18,7 +18,7 @@ export function ClientActions({ client, waText }: { client: Client; waText: stri
     toast(v ? "تمت أرشفة العميل" : "عاد العميل إلى القائمة النشطة", "ok", { label: "تراجع", run: () => void archiveClient(client.id, !v) });
   };
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {client.phone && (
         <a href={waLink(client.phone, waText ?? undefined)} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
           <MessageCircle className="size-4 text-ok" aria-hidden /> {waText ? "تذكير بالمستحقات" : "واتساب"}
