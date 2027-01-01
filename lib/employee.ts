@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "./data";
 import { isEmployee } from "./team";
 import { supabaseAdmin } from "./supabase/admin";
-import { REQUEST_COLS, type MemberRequest } from "./requests";
+import { ASK_TYPES, REQUEST_COLS, type MemberRequest } from "./requests";
 import { hasStrategy, type Strategy } from "./strategy";
 import { DELIVERY_COLS, type Delivery } from "./work";
 import { owedAdvances } from "./accounts";
@@ -129,10 +129,10 @@ export async function myMenu(): Promise<{ clients: boolean; requests: boolean }>
   return { clients: !v.error && (v.count ?? 0) > 0, requests: !r.error && r.count !== null };
 }
 
-/** null: جدول الطلبات غير موجود بعد */
+/** null: جدول الطلبات غير موجود بعد. الأنواع التي أُلغيت لا تظهر للموظف ولو كان أرسلها من قبل */
 export async function myRequests(limit: number): Promise<{ list: MemberRequest[]; total: number } | null> {
   const me = await requireEmployee();
-  const { data, error, count } = await supabaseAdmin().from("member_requests").select(REQUEST_COLS, { count: "exact" }).eq("member_id", me.id).order("created_at", { ascending: false }).limit(limit);
+  const { data, error, count } = await supabaseAdmin().from("member_requests").select(REQUEST_COLS, { count: "exact" }).eq("member_id", me.id).in("type", ASK_TYPES).order("created_at", { ascending: false }).limit(limit);
   return error ? null : { list: (data ?? []) as unknown as MemberRequest[], total: count ?? 0 };
 }
 

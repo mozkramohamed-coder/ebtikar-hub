@@ -2,21 +2,19 @@
 
 import { useState } from "react";
 import { cancelRequest, sendRequest } from "@/app/(employee)/my/actions";
-import { REQUEST_TYPES, type RequestType } from "@/lib/requests";
+import { ASK_TYPES, REQUEST_TYPES, type AskType } from "@/lib/requests";
 import { ActionForm, Field, Input, Submit, Textarea } from "../form";
 import { confirm } from "../modal";
 import { toast } from "../toast";
 
-const HINTS: Record<RequestType, string> = {
+const HINTS: Record<AskType, string> = {
   leave: "سبب الإجازة، ومن يتابع مهامك خلالها",
-  advance: "سبب السلفة، وكيف تفضّل سدادها",
-  tools: "اسم الأداة أو الاشتراك، ولماذا تحتاجه",
   deadline: "اسم المهمة، ولماذا تحتاج وقتًا أطول",
   other: "اكتب طلبك بالتفصيل",
 };
 
 export function RequestForm() {
-  const [type, setType] = useState<RequestType>("leave");
+  const [type, setType] = useState<AskType>("leave");
   const [n, setN] = useState(0);
   return (
     <ActionForm
@@ -33,7 +31,7 @@ export function RequestForm() {
       <fieldset>
         <legend className="mb-1.5 text-sm font-semibold">نوع الطلب</legend>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {(Object.keys(REQUEST_TYPES) as RequestType[]).map((t) => (
+          {ASK_TYPES.map((t) => (
             <label key={t} className={`option ${t === "other" ? "max-sm:col-span-2" : ""}`}>
               <input type="radio" name="type" value={t} checked={type === t} onChange={() => setType(t)} className="sr-only" />
               {REQUEST_TYPES[t]}
@@ -54,11 +52,6 @@ export function RequestForm() {
       {type === "deadline" && (
         <Field name="date_from" label="الموعد الجديد المقترح">
           <Input name="date_from" type="date" />
-        </Field>
-      )}
-      {(type === "advance" || type === "tools") && (
-        <Field name="amount" label={type === "advance" ? "المبلغ المطلوب" : "التكلفة إن كنت تعرفها"} required={type === "advance"}>
-          <Input name="amount" inputMode="decimal" placeholder="٠" autoComplete="off" />
         </Field>
       )}
       <Field name="details" label="التفاصيل" required>

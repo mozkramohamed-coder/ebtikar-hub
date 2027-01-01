@@ -7,7 +7,7 @@ import { myTask, requireEmployee } from "@/lib/employee";
 import { count } from "@/lib/plural";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { ActionState } from "@/app/actions";
-import { fmtDate, money } from "@/lib/format";
+import { fmtDate } from "@/lib/format";
 import { MAX_PENDING, REQUEST_TYPES } from "@/lib/requests";
 import { storedFiles, taskFolder } from "@/lib/team";
 import { fieldErrors, formObject, requestSchema } from "@/lib/validation";
@@ -141,11 +141,10 @@ export async function sendRequest(_: ActionState, fd: FormData): Promise<ActionS
   const { type, details } = p.data;
   // الحقول التي لا تخص نوع الطلب لا تُحفظ
   const dates = type === "leave" || type === "deadline" ? { date_from: p.data.date_from, date_to: type === "leave" ? p.data.date_to : null } : {};
-  const amount = (type === "advance" || type === "tools") && p.data.amount > 0 ? p.data.amount : null;
   const db = supabaseAdmin();
   const { count: pending } = await db.from("member_requests").select("id", { count: "exact", head: true }).eq("member_id", me.id).eq("status", "pending");
   if ((pending ?? 0) >= MAX_PENDING) return { ok: false, message: "لديك طلبات كثيرة بانتظار الرد. انتظر الرد عليها أو ألغِ بعضها.", values };
-  const { data, error } = await db.from("member_requests").insert({ owner_id: me.ownerId, member_id: me.id, type, details, amount, ...dates }).select("id").single();
+  const { data, error } = await db.from("member_requests").insert({ owner_id: me.ownerId, member_id: me.id, type, details, ...dates }).select("id").single();
   if (error) {
     console.error("[request]", error.message);
     return { ok: false, message: "تعذّر إرسال الطلب. ما كتبته ما زال هنا؛ حاول مرة أخرى.", values };
@@ -156,12 +155,12 @@ export async function sendRequest(_: ActionState, fd: FormData): Promise<ActionS
     userId: me.ownerId,
     kind: "request",
     title: `طلب من ${me.name}: ${label}`,
-    body: [when, amount ? money(amount) : "", details].filter(Boolean).join(" · ").slice(0, 300),
+    body: [when, details].filter(Boolean).join(" · ").slice(0, 300),
     url: "/team?tab=requests",
     dedupeKey: `request:${data.id}`,
     email: {
       subject: `طلب من ${me.name}: ${label}`,
-      lines: [{ label: "الموظف", value: me.name }, { label: "الطلب", value: label }, ...(when ? [{ label: "التاريخ", value: when }] : []), ...(amount ? [{ label: "المبلغ", value: money(amount) }] : [])],
+      lines: [{ label: "الموظف", value: me.name }, { label: "الطلب", value: label }, ...(when ? [{ label: "التاريخ", value: when }] : [])],
       cta: "الرد على الطلب",
     },
   });

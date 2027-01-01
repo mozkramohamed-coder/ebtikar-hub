@@ -1,4 +1,4 @@
-/** طلبات الموظفين، مشتركة بين المتصفح والخادم */
+/** أسماء كل الأنواع. «سلفة» و«أدوات» لم يعد الموظف يطلبهما؛ بقيا لعرض الطلبات القديمة عند صاحب النشاط */
 export const REQUEST_TYPES = {
   leave: "إجازة",
   advance: "سلفة",
@@ -7,6 +7,9 @@ export const REQUEST_TYPES = {
   other: "طلب آخر",
 } as const;
 export type RequestType = keyof typeof REQUEST_TYPES;
+/** ما يستطيع الموظف طلبه ورؤيته في «طلباتي» */
+export const ASK_TYPES = ["leave", "deadline", "other"] as const satisfies readonly RequestType[];
+export type AskType = (typeof ASK_TYPES)[number];
 export type RequestStatus = "pending" | "approved" | "rejected" | "cancelled";
 
 export const REQUEST_STATUS: Record<RequestStatus, [string, string]> = {

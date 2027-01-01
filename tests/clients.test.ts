@@ -42,13 +42,13 @@ test("تفاصيل العميل: الفارغ null، والبريد والراب
   for (const bad of [{ pay_day: "32" }, { pay_day: "0" }, { email: "x" }, { website: "javascript:alert(1)" }]) assert.equal(clientSchema.safeParse({ ...base, ...bad }).success, false, JSON.stringify(bad));
 });
 
-test("طلب الموظف: الإجازة تحتاج تاريخًا والسلفة مبلغًا", () => {
+test("طلب الموظف: الإجازة تحتاج تاريخًا، ولا طلبات مالية", () => {
   const ok = (v: object) => requestSchema.safeParse({ details: "سبب", ...v }).success;
   assert.equal(ok({ type: "leave" }), false);
   assert.equal(ok({ type: "leave", date_from: "2027-01-10" }), true);
   assert.equal(ok({ type: "leave", date_from: "2027-01-10", date_to: "2027-01-09" }), false);
-  assert.equal(ok({ type: "advance" }), false);
-  assert.equal(ok({ type: "advance", amount: "٥٠٠" }), true);
+  assert.equal(ok({ type: "deadline" }), true);
+  for (const type of ["advance", "tools"]) assert.equal(ok({ type, amount: "٥٠٠" }), false, type);
   assert.equal(ok({ type: "other" }), true);
   assert.equal(ok({ type: "constructor" }), false);
   assert.equal(requestSchema.safeParse({ type: "other", details: "  " }).success, false);

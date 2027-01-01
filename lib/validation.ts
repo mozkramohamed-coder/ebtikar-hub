@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { todayCairo, validDate } from "./format";
-import { REQUEST_TYPES, type RequestType } from "./requests";
+import { ASK_TYPES } from "./requests";
 import { normUrl } from "./work";
 
 /** يحوّل الأرقام العربية/الفارسية إلى إنجليزية فقط */
@@ -217,18 +217,16 @@ const job = { title: optText("المسمى الوظيفي", 80), job_description
 export const memberSchema = z.object({ name: text("اسم الموظف", 80), email: EMAIL, ...job });
 export const memberEditSchema = z.object({ name: text("اسم الموظف", 80), ...job });
 
-/** طلب الموظف: الإجازة تحتاج تاريخًا، والسلفة تحتاج مبلغًا */
+/** طلب الموظف: إجازة أو تمديد موعد أو غيرهما، ولا مبالغ فيه. الإجازة تحتاج تاريخًا */
 export const requestSchema = z
   .object({
-    type: z.string().refine((v): v is RequestType => Object.hasOwn(REQUEST_TYPES, v), "اختر نوع الطلب"),
+    type: z.enum(ASK_TYPES, { error: "اختر نوع الطلب" }),
     details: longText("التفاصيل", 2000).refine((v) => !!v, "اكتب تفاصيل الطلب"),
     date_from: date("تاريخ البداية"),
     date_to: date("تاريخ النهاية"),
-    amount: amount("المبلغ", { required: false, max: 1_000_000 }),
   })
   .refine((v) => v.type !== "leave" || v.date_from, { path: ["date_from"], message: "حدّد أول يوم في الإجازة" })
-  .refine((v) => !v.date_from || !v.date_to || v.date_to >= v.date_from, { path: ["date_to"], message: "تاريخ النهاية قبل تاريخ البداية" })
-  .refine((v) => v.type !== "advance" || v.amount > 0, { path: ["amount"], message: "اكتب المبلغ المطلوب" });
+  .refine((v) => !v.date_from || !v.date_to || v.date_to >= v.date_from, { path: ["date_to"], message: "تاريخ النهاية قبل تاريخ البداية" });
 
 export const packageSchema = z.object({
   name: text("اسم الباقة", 120),

@@ -131,7 +131,7 @@ function Requests({ d, pending, past, total, names }: { d: Data; pending: Req[];
   if (!pending.length && !past.length)
     return (
       <div className="card">
-        <Empty icon={Inbox} title="لا طلبات" text="يرسل الموظف من حسابه طلب إجازة أو سلفة أو غيرها، فيظهر هنا ويصلك إشعار." />
+        <Empty icon={Inbox} title="لا طلبات" text="يرسل الموظف من حسابه طلب إجازة أو تمديد موعد أو غيرهما، فيظهر هنا ويصلك إشعار." />
       </div>
     );
   return (
