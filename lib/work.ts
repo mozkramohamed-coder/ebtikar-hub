@@ -24,6 +24,9 @@ export interface Delivery {
 }
 export const DELIVERY_COLS = "id, note, url, files, feedback, feedback_at, created_at";
 
+/** نص فيه مبلغ (٥٠٠ ج، 1200 جنيه، EGP 300): يُنبَّه صاحبه قبل أن يراه الموظف */
+export const hasAmount = (s: string) => /[\d٠-٩][\d٠-٩.,٫٬]*\s*(?:ج(?:\s?\.?\s?م)?|جنيه\p{L}*|ألف|الاف|آلاف|egp|l\.?e|\$|usd)(?![\p{L}\d])|(?:egp|\$|السعر|سعر\p{L}*|بسعر|تكلفة|ميزانية)\s*:?\s*[\d٠-٩]/iu.test(s);
+
 const BLOCKED = new Set(["exe", "bat", "cmd", "com", "scr", "msi", "vbs", "ps1", "jar", "apk", "lnk", "reg", "hta", "dmg", "pkg"]);
 
 export function fileExt(name: string): string {

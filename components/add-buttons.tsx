@@ -17,11 +17,11 @@ const LABELS: Record<AddKind, string> = {
   move: "حركة مال",
 };
 
-export function AddButton({ kind, label, className = "btn btn-primary", defaults, icon = true }: { kind: AddKind; label?: string; className?: string; defaults?: FormDefaults; icon?: boolean }) {
+export function AddButton({ kind, label, className = "btn btn-primary", defaults, icon = true, iconOnly = false }: { kind: AddKind; label?: string; className?: string; defaults?: FormDefaults; icon?: boolean; iconOnly?: boolean }) {
   const Icon = kind === "logos" ? Images : Plus;
   return (
-    <button type="button" className={`max-w-full ${className}`} onClick={() => openForm({ kind, defaults })}>
-      {icon && <Icon className="size-[18px] shrink-0" aria-hidden />} <span className="truncate">{label ?? LABELS[kind]}</span>
+    <button type="button" className={className} onClick={() => openForm({ kind, defaults })} title={iconOnly ? label : undefined}>
+      {icon && <Icon className="size-[18px] shrink-0" aria-hidden />} <span className={iconOnly ? "sr-only" : "truncate"}>{label ?? LABELS[kind]}</span>
     </button>
   );
 }

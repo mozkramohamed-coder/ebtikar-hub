@@ -2,15 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useOptimistic, useRef, useTransition, type MouseEvent } from "react";
+import { useEffect, useId, useOptimistic, useRef, useState, useTransition, type MouseEvent, type ReactNode } from "react";
+import { SlidersHorizontal } from "lucide-react";
 import { useProgress } from "./progress-bar";
 import { fmtNum } from "@/lib/format";
+import { href, type Params } from "@/lib/href";
 
-export type Params = Record<string, string | undefined>;
-export const href = (base: string, p: Params) => {
-  const q = new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][]).toString();
-  return q ? `${base}?${q}` : base;
-};
 const plain = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
 /** تنقل يبقي الصفحة ظاهرة حتى تصل الجديدة، ويُظهر الاختيار فورًا */
@@ -28,7 +25,7 @@ export function useNav(current: string) {
 }
 
 /** شرائح تصفية تعتمد على الرابط؛ الشريحة تتلوّن لحظة الضغط */
-export function FilterChips({ base, params, name, options, current, label }: { base: string; params: Params; name: string; options: [string, string][]; current: string; label: string }) {
+export function FilterChips({ base, params, name, options, current, label, counts }: { base: string; params: Params; name: string; options: [string, string][]; current: string; label: string; counts?: Record<string, number> }) {
   const { value, go } = useNav(current);
   const row = useRef<HTMLDivElement>(null);
   // على الجوال: الشريحة المختارة ظاهرة دائمًا حتى لو كانت آخر الصف
@@ -57,6 +54,7 @@ export function FilterChips({ base, params, name, options, current, label }: { b
             }}
           >
             {l}
+            {counts && <span className="num text-xs opacity-70">{fmtNum(counts[v] ?? 0)}</span>}
           </Link>
         );
       })}
@@ -65,7 +63,7 @@ export function FilterChips({ base, params, name, options, current, label }: { b
 }
 
 /** أزرار متلاصقة لاختيار واحد (طريقة العرض مثلًا) */
-export function Segmented({ base, params, name, options, current, label }: { base: string; params: Params; name: string; options: { value: string; label: string; icon?: React.ReactNode }[]; current: string; label: string }) {
+export function Segmented({ base, params, name, options, current, label }: { base: string; params: Params; name: string; options: { value: string; label: string; icon?: ReactNode }[]; current: string; label: string }) {
   const { value, go } = useNav(current);
   return (
     <div className="flex shrink-0 rounded-xl border border-line-2 bg-surface p-1" role="group" aria-label={label}>
@@ -89,6 +87,25 @@ export function Segmented({ base, params, name, options, current, label }: { bas
           </Link>
         );
       })}
+    </div>
+  );
+}
+
+/** البحث والتصفية في سطر واحد؛ على الجوال تُفتح قوائم التصفية بزر حتى تظهر القائمة نفسها أسرع */
+export function FilterBar({ search, active, children }: { search: ReactNode; active: number; children: ReactNode }) {
+  const [open, setOpen] = useState(active > 0);
+  const id = useId();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="min-w-0 flex-1 md:max-w-80 md:min-w-56 [&>div]:!w-full">{search}</div>
+      <button type="button" className={`btn !px-3 md:hidden ${active ? "btn-soft" : "btn-secondary"}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <SlidersHorizontal className="size-[18px]" aria-hidden />
+        <span className="sr-only">التصفية</span>
+        {active > 0 && <span className="num text-sm">{fmtNum(active)}</span>}
+      </button>
+      <div id={id} className={`w-full grid-cols-2 gap-2 md:flex md:w-auto md:items-center ${open ? "grid animate-fade" : "hidden"}`}>
+        {children}
+      </div>
     </div>
   );
 }

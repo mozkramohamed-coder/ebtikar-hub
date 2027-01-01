@@ -46,7 +46,7 @@ export default async function SalariesPage({ searchParams }: { searchParams: Pro
           action={
             <div className="flex flex-wrap justify-center gap-2">
               {missing.slice(0, 6).map((m) => (
-                <AddButton key={m.id} kind="staff" label={m.name} defaults={{ member: m.id }} className="btn btn-soft" />
+                <AddButton key={m.id} kind="staff" label={m.name} defaults={{ member: m.id }} className="btn btn-soft max-w-full" />
               ))}
               <AddButton kind="staff" />
             </div>
@@ -100,7 +100,7 @@ export default async function SalariesPage({ searchParams }: { searchParams: Pro
             <p className="text-sm font-semibold">موظفون في الفريق بلا مرتب محدد</p>
             <div className="mt-2.5 flex flex-wrap gap-2">
               {missing.map((m) => (
-                <AddButton key={m.id} kind="staff" label={m.name} defaults={{ member: m.id }} className="btn btn-secondary btn-sm" />
+                <AddButton key={m.id} kind="staff" label={m.name} defaults={{ member: m.id }} className="btn btn-secondary btn-sm max-w-full" />
               ))}
             </div>
           </div>

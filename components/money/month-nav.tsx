@@ -2,7 +2,8 @@
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addMonths, fmtMonth } from "@/lib/format";
-import { href, useNav, type Params } from "../filters";
+import { href, type Params } from "@/lib/href";
+import { useNav } from "../filters";
 
 /** التنقل بين الشهور: سهمان وقائمة. لا يتجاوز آخر شهر مسموح */
 export function MonthNav({ base, params = {}, month, months, last }: { base: string; params?: Params; month: string; months: string[]; last: string }) {

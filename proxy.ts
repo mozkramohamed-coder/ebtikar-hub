@@ -54,7 +54,7 @@ export async function proxy(request: NextRequest) {
     if (needsMfa && path !== "/mfa" && !path.startsWith("/auth") && !path.startsWith("/c/")) return redirect("/mfa");
     if (!needsMfa && isEmployee) {
       // حساب الموظف: قسمه فقط. الدور في app_metadata، ولا يستطيع المستخدم تعديله.
-      if (isApi) return path.startsWith("/api/push/") ? response : NextResponse.json({ error: "غير مسموح." }, { status: 403 });
+      if (isApi) return path.startsWith("/api/push/") || path === "/api/pulse" ? response : NextResponse.json({ error: "غير مسموح." }, { status: 403 });
       const entry = path === "/login" || path === "/register";
       if ((isPublic && !entry) || path === "/reset" || path === "/stopped") return response;
       if (user.app_metadata?.temp_password) return path === "/my/password" ? response : redirect("/my/password");

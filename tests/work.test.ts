@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanName, fileProblem, linkParts, MAX_FILE, normUrl } from "../lib/work.ts";
+import { cleanName, fileProblem, hasAmount, linkParts, MAX_FILE, normUrl } from "../lib/work.ts";
 import { assignSchema, memberSchema, taskFormSchema, taskSchema } from "../lib/validation.ts";
 
 test("ملفات التسليم: الأنواع الخطرة والحجم", () => {
@@ -35,4 +35,9 @@ test("الإسناد: يحافظ على الأسطر، وحقوله لا تدخ�
   assert.ok(!("brief" in taskSchema.parse(t)));
   assert.equal(taskFormSchema.parse(t).brief, "سر");
   assert.equal(memberSchema.parse({ name: " أحمد  علي ", email: " A@B.com " }).email, "a@b.com");
+});
+
+test("hasAmount: يكشف المبالغ ولا يزعج في النص العادي", () => {
+  for (const s of ["السعر ٥٠٠ ج", "1200 جنيه", "١٬٢٠٠ ج.م", "1,500 ج م", "EGP 300", "300 egp", "بسعر 700", "التكلفة: ٤٠٠", "ميزانية 5000", "$50", "50$", "٣ آلاف"]) assert.equal(hasAmount(s), true, s);
+  for (const s of ["تصميم ٤ منشورات", "مقاس 1080 × 1350", "كتالوج ١٢ صفحة A4", "فيديو 30 ثانية", "تسليم 5 جاهز", "3 جداول", "خصم 20٪", "تصميم 7", "موعد 15 يناير", ""]) assert.equal(hasAmount(s), false, s);
 });

@@ -20,6 +20,8 @@ export function Sheet({ open, title, onClosed, children }: { open: boolean; titl
       clearTimeout(timer.current);
       dirty.current = false;
       ref.current?.showModal();
+      // نموذج فُتح لتعديل حقل بعينه يبدأ عنده
+      ref.current?.querySelector<HTMLElement>("[data-focus]")?.focus();
     }
   }, [open]);
   useEffect(() => () => clearTimeout(timer.current), []);

@@ -7,7 +7,7 @@ import { getData, requireUser } from "@/lib/data";
 import { idOf, refresh, save, type ActionState } from "@/lib/save";
 import { dueSubscriptions, missingFixed, subscriptionName } from "@/lib/recurring";
 import { clientLedger, PKG_PREFIX } from "@/lib/balance";
-import { cairoToIso, money } from "@/lib/format";
+import { cairoToIso, money, validDate } from "@/lib/format";
 import {
   appointmentSchema,
   CLIENT_EXTRA,
@@ -20,7 +20,7 @@ import {
 } from "@/lib/validation";
 import { dropLogo, storeLogo } from "@/lib/client-files";
 import { strategyKey } from "@/lib/strategy";
-import { assignTask, notifyApproved, purgeTaskFiles } from "@/lib/team";
+import { assignTask, notifyApproved, notifyDue, purgeTaskFiles } from "@/lib/team";
 import type { TaskStatus } from "@/lib/types";
 
 export type { ActionState };
@@ -124,6 +124,19 @@ export async function setTaskStatus(id: string, status: TaskStatus, completedAt?
   if (error) return "تعذّر تحديث الحالة.";
   if (s === "done" && row && completedAt === undefined)
     after(() => Promise.all([row.package_id ? null : deliveredUnpaid(tid, row.client_id, row.title), notifyApproved(sb, tid)]));
+  return null;
+}
+
+/** يغيّر الموعد النهائي وحده من القائمة السريعة */
+export async function setTaskDue(id: string, due: string | null): Promise<string | null> {
+  const { sb } = await requireUser();
+  const tid = z.string().uuid().parse(id);
+  if (due !== null && !validDate(due)) return "التاريخ غير صحيح.";
+  const { data, error } = await sb.from("tasks").update({ due_date: due }).eq("id", tid).select("id").maybeSingle();
+  refresh();
+  if (error) return "تعذّر حفظ الموعد. حاول مرة أخرى.";
+  if (!data) return "المهمة غير موجودة أو حُذفت.";
+  after(() => notifyDue(sb, tid));
   return null;
 }
 

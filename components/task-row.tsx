@@ -2,16 +2,18 @@
 
 import Link from "next/link";
 import { useOptimistic, useTransition } from "react";
-import { Check, CircleDashed, Clock3, Copy, EllipsisVertical, Eye, HandCoins, Pencil, Trash2, UserRound, UserRoundCheck } from "lucide-react";
-import { setTaskStatus } from "@/app/actions";
+import { CalendarClock, CalendarPlus, CalendarX2, Check, CircleDashed, Clock3, Copy, EllipsisVertical, Eye, HandCoins, Pencil, RotateCcw, Trash2, UserRound, UserRoundCheck } from "lucide-react";
+import { setTaskDue, setTaskStatus } from "@/app/actions";
 import { STATUS_COLORS, STATUS_LABELS, STATUS_ORDER, typeLabel } from "@/lib/constants";
-import { diffDays, fmtDate, fmtNum } from "@/lib/format";
+import { addDays, diffDays, fmtDate, fmtNum, fmtWeekday, toCairoDate } from "@/lib/format";
 import { count } from "@/lib/plural";
+import { waiting } from "@/lib/task-groups";
 import type { Task, TaskStatus } from "@/lib/types";
 import { removeRow } from "./delete-button";
 import { openForm } from "./form-host";
 import { Menu, type MenuItem } from "./menu";
 import { toast } from "./toast";
+import { ClientAvatar } from "./ui";
 
 export const STATUS_ICON = { todo: CircleDashed, doing: Clock3, review: Eye, done: Check };
 type Mini = Pick<Task, "id" | "status" | "completed_at">;
@@ -29,38 +31,73 @@ export async function changeStatus(t: Mini, to: TaskStatus) {
   });
 }
 
-export function StatusMenu({ task }: { task: Mini }) {
+/** الحالة كما يراها المستخدم الآن؛ تتغير فورًا وتعود وحدها إن فشل الحفظ */
+function useStatus(task: Mini) {
   const [pending, start] = useTransition();
   const [status, set] = useOptimistic(task.status);
+  const to = (s: TaskStatus) => {
+    if (s === status || pending) return;
+    start(async () => {
+      set(s);
+      // مهلة قصيرة حتى تُرى علامة التسليم قبل أن يختفي الصف
+      await Promise.all([changeStatus(task, s), s === "done" && new Promise((r) => setTimeout(r, 950))]);
+    });
+  };
+  return { status, pending, to };
+}
+
+function StatusPill({ status, pending, to, quiet = false, text = false }: ReturnType<typeof useStatus> & { quiet?: boolean; text?: boolean }) {
   const Icon = STATUS_ICON[status];
+  const plain = quiet && (status === "todo" || status === "done"); // الدائرة في أول الصف تقولها بالفعل
   return (
     <Menu
       label={`الحالة: ${STATUS_LABELS[status]}. اضغط للتغيير`}
       disabled={pending}
-      className={`badge h-8 px-3 transition-[background-color,color,box-shadow,scale] duration-200 hover:ring-2 hover:ring-b-200 active:scale-95 ${STATUS_COLORS[status]}`}
-      items={STATUS_ORDER.map((s) => ({
-        label: STATUS_LABELS[s],
-        icon: STATUS_ICON[s],
-        active: s === status,
-        onSelect: () => {
-          if (s === status) return;
-          start(async () => {
-            set(s);
-            await changeStatus(task, s);
-          });
-        },
-      }))}
+      className={text ? `-my-1 inline-flex items-center gap-1 py-1 font-semibold hover:underline ${status === "review" ? "text-warn-ink" : "text-b-700"}` : `badge h-8 px-3 transition-[background-color,color,box-shadow,scale] duration-200 hover:ring-2 hover:ring-b-200 active:scale-95 ${plain ? `${status === "done" ? "text-ok-ink" : "text-ink-3"} hover:bg-surface` : STATUS_COLORS[status]}`}
+      items={STATUS_ORDER.map((s) => ({ label: STATUS_LABELS[s], icon: STATUS_ICON[s], active: s === status, onSelect: () => to(s) }))}
     >
-      <Icon key={status} className="size-3.5 animate-pop" aria-hidden />
+      {!text && !plain && <Icon key={status} className="size-3.5 animate-pop" aria-hidden />}
       {STATUS_LABELS[status]}
     </Menu>
   );
 }
 
-export function taskMenu(task: Task, remaining: number): MenuItem[] {
-  return [
+export function StatusMenu({ task }: { task: Mini }) {
+  return <StatusPill {...useStatus(task)} />;
+}
+
+const RING: Record<TaskStatus, string> = { todo: "text-[#a3a9c0]", doing: "text-b-600", review: "text-warn", done: "text-ok" };
+const PART: Record<TaskStatus, number> = { todo: 0, doing: 0.5, review: 0.78, done: 1 };
+
+/** دائرة تمتلئ مع تقدّم المهمة. ضغطة واحدة تسلّمها، وعلى المسلَّمة تعيد فتحها */
+function StatusRing({ title, status, pending, to }: ReturnType<typeof useStatus> & { title: string }) {
+  const done = status === "done";
+  const name = done ? `إعادة فتح «${title}»` : `تسليم «${title}» (${STATUS_LABELS[status]})`;
+  return (
+    <button type="button" disabled={pending} onClick={() => to(done ? "doing" : "done")} aria-label={name} title={done ? "إعادة فتح المهمة" : `${STATUS_LABELS[status]}. اضغط لتسليمها`} className={`group/ring -m-2 grid size-10 shrink-0 place-items-center rounded-full transition active:scale-90 ${RING[status]}`}>
+      <svg viewBox="0 0 24 24" className="size-6" aria-hidden>
+        <circle cx="12" cy="12" r="9.5" fill={done ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.75" className={done ? "" : "transition-colors group-hover/ring:fill-ok-bg group-hover/ring:stroke-ok"} />
+        {!done && PART[status] > 0 && <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="6" strokeDasharray={`${PART[status] * 18.85} 18.85`} transform="rotate(-90 12 12)" className="transition-opacity group-hover/ring:opacity-0" />}
+        <path d="m7.8 12.4 2.9 2.9 5.6-6" fill="none" stroke={done ? "#fff" : "var(--color-ok)"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={done ? "check-draw" : "opacity-0 transition-opacity group-hover/ring:opacity-100"} />
+      </svg>
+    </button>
+  );
+}
+
+const STEP: Record<TaskStatus, [string, TaskStatus, typeof Clock3]> = {
+  todo: ["بدء التنفيذ", "doing", Clock3],
+  doing: ["إرسال للمراجعة", "review", Eye],
+  review: ["إعادة للتنفيذ", "doing", RotateCcw],
+  done: ["إعادة فتح المهمة", "doing", RotateCcw],
+};
+
+export function taskMenu(task: Task, remaining: number, to?: (s: TaskStatus) => void): MenuItem[] {
+  const [label, next, icon] = STEP[task.status];
+  const items: (MenuItem | false)[] = [
+    ...(waiting(task) ? [{ label: "مراجعة التسليم", icon: Eye, onSelect: () => openForm({ kind: "assign", item: task }) }] : []),
+    ...(to ? [{ label, icon, onSelect: () => to(next) }] : []),
     { label: "تعديل", icon: Pencil, onSelect: () => openForm({ kind: "task", item: task }) },
-    { label: task.assignment ? "متابعة التنفيذ" : "إسناد لموظف", icon: task.assignment ? UserRoundCheck : UserRound, onSelect: () => openForm({ kind: "assign", item: task }) },
+    !waiting(task) && { label: task.assignment ? "متابعة التنفيذ" : "إسناد لموظف", icon: task.assignment ? UserRoundCheck : UserRound, onSelect: () => openForm({ kind: "assign", item: task }) },
     { label: "تكرار المهمة", icon: Copy, onSelect: () => openForm({ kind: "task", item: task, copy: true }) },
     ...(remaining > 0 ? [{ label: "تسجيل الدفع", icon: HandCoins, onSelect: () => openForm({ kind: "payment", defaults: { client: task.client_id, target: task.id, amount: remaining } }) }] : []),
     {
@@ -70,6 +107,7 @@ export function taskMenu(task: Task, remaining: number): MenuItem[] {
       onSelect: () => removeRow("task", task.id, { title: "حذف المهمة؟", text: `ستُحذف «${task.title}» نهائيًا. الدفعات المرتبطة بها تبقى وتتحول إلى دفعات عامة.` }),
     },
   ];
+  return items.filter((x): x is MenuItem => !!x);
 }
 
 /** اسم الموظف المسؤول؛ يفتح متابعة التنفيذ */
@@ -83,53 +121,154 @@ export function Assignee({ task }: { task: Task }) {
   );
 }
 
-export function DueLabel({ task, today }: { task: Pick<Task, "due_date" | "status">; today: string }) {
+export function DueLabel({ task, today }: { task: Pick<Task, "due_date" | "status"> & { completed_at?: string | null }; today: string }) {
+  if (task.status === "done" && task.completed_at) return <span>سُلّمت {fmtDate(toCairoDate(task.completed_at))}</span>;
   if (!task.due_date) return null;
   const n = task.status !== "done" ? diffDays(task.due_date, today) : null;
   if (n !== null && n < 0) return <span className="font-semibold text-bad-ink">متأخرة {count(-n, "day")}</span>;
   if (n === 0) return <span className="font-semibold text-warn-ink">اليوم</span>;
   if (n === 1) return <span className="font-semibold text-ink-2">غدًا</span>;
+  if (n !== null && n < 7) return <span className="font-semibold text-ink-2">{fmtWeekday(task.due_date)}</span>;
   return <span>{fmtDate(task.due_date)}</span>;
 }
 
-export function TaskRow({ task, clientName, remaining, today, packageName, showClient = true }: { task: Task; clientName: string; remaining: number; today: string; packageName?: string; showClient?: boolean }) {
-  const done = task.status === "done";
+async function changeDue(task: Task, to: string | null, today: string) {
+  const e = await setTaskDue(task.id, to).catch(() => "تعذّر الاتصال. لم يتغير الموعد.");
+  if (e) return toast(e, "bad");
+  const n = to ? diffDays(to, today) : 0;
+  toast(!to ? "أصبحت المهمة بلا موعد" : `الموعد: ${n === 0 ? "اليوم" : n === 1 ? "غدًا" : `${fmtWeekday(to)} ${fmtDate(to)}`}`, "ok", {
+    label: "تراجع",
+    run: async () => {
+      const u = await setTaskDue(task.id, task.due_date).catch(() => "تعذّر التراجع.");
+      if (u) toast(u, "bad");
+    },
+  });
+}
+
+/** الموعد نفسه زر: يغيّره باختيار واحد بدل فتح نموذج التعديل */
+function DueMenu({ task, today }: { task: Task; today: string }) {
+  const [pending, start] = useTransition();
+  const [due, set] = useOptimistic(task.due_date);
+  if (task.status === "done") return <span className="text-[13px] text-ink-3"><DueLabel task={task} today={today} /></span>;
+  const pick = (to: string | null) => () => {
+    if (to === due) return;
+    start(async () => {
+      set(to);
+      await changeDue(task, to, today);
+    });
+  };
+  // أسبوع العمل ينتهي الخميس؛ يظهر إن لم يكن هو اليوم أو غدًا
+  const thu = Array.from({ length: 5 }, (_, i) => addDays(today, i + 2)).find((d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 4);
+  const quick: [string, string][] = [["اليوم", today], ["غدًا", addDays(today, 1)], ...(thu ? [[fmtWeekday(thu), thu] as [string, string]] : []), ["بعد أسبوع", addDays(today, 7)]];
+  const Icon = due ? CalendarClock : CalendarPlus;
   return (
-    <div className="collapsible" data-row={task.id}>
+    <Menu
+      label={due ? `الموعد: ${fmtDate(due)}. اضغط لتغييره` : `حدّد موعدًا لمهمة «${task.title}»`}
+      title={due ? "تغيير الموعد" : "حدّد موعدًا"}
+      disabled={pending}
+      className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-[13px] whitespace-nowrap text-ink-3 transition hover:bg-surface-2 hover:text-ink active:scale-95 disabled:opacity-60`}
+      items={[
+        ...quick.map(([l, d]) => ({ label: `${l}، ${fmtDate(d)}`, icon: CalendarClock, active: d === due, onSelect: pick(d) })),
+        { label: "تاريخ آخر…", icon: Pencil, onSelect: () => openForm({ kind: "task", item: task, defaults: { focus: "due_date" } }) },
+        ...(due ? [{ label: "إزالة الموعد", icon: CalendarX2, onSelect: pick(null) }] : []),
+      ]}
+    >
+      <Icon className="size-4 shrink-0" aria-hidden />
+      {due ? <span className="@max-md:hidden"><DueLabel task={{ ...task, due_date: due }} today={today} /></span> : <span className="@max-sm:sr-only">حدّد موعدًا</span>}
+    </Menu>
+  );
+}
+
+/** تسليم موظف ينتظر رأيك: يفتح ما سلّمه مع «اعتماد» و«طلب تعديل» */
+function ReviewButton({ task, className }: { task: Task; className: string }) {
+  return (
+    <button type="button" className={className} onClick={() => openForm({ kind: "assign", item: task })} aria-label={`مراجعة تسليم «${task.title}»`}>
+      مراجعة التسليم
+    </button>
+  );
+}
+
+/** «لم تُدفع» تنبيه فقط بعد التسليم؛ قبله أمر طبيعي */
+function Price({ task, remaining }: { task: Task; remaining: number }) {
+  if (task.package_id || task.price <= 0) return null;
+  const left = remaining <= 0 ? "مدفوعة" : remaining < task.price ? `متبقٍ ${fmtNum(remaining, 2)}` : "لم تُدفع";
+  return (
+    <>
+      <span className="num font-bold text-ink">{fmtNum(task.price, 2)}</span> <span className={`num text-xs ${remaining <= 0 ? "text-ok-ink" : task.status === "done" ? "text-warn-ink" : "text-ink-3"}`}>{left}</span>
+    </>
+  );
+}
+
+export interface TaskRowProps {
+  task: Task;
+  clientName: string;
+  logo?: string | null;
+  remaining: number;
+  today: string;
+  packageName?: string;
+  /** false داخل مجموعة عنوانها العميل نفسه */
+  showClient?: boolean;
+  /** المجموعة تذكر اليوم بالفعل، فلا يُكرَّر في الصف الضيق */
+  dayShown?: boolean;
+  /** القائمة لا تعرض المسلَّم، فيُطوى الصف بعد تسليمه */
+  leaves?: boolean;
+}
+
+/**
+ * صف مهمة يتكيّف مع عرض الحاوية (@container) لا الشاشة:
+ * الواسع أعمدة متحاذية، والضيق سطر للعنوان وتحته التفاصيل الموجودة فقط.
+ */
+export function TaskRow({ task, clientName, logo, remaining, today, packageName, showClient = true, dayShown = false, leaves = false }: TaskRowProps) {
+  const s = useStatus(task);
+  const delivering = s.status === "done" && task.status !== "done";
+  const priced = !task.package_id && task.price > 0;
+  const type = typeLabel(task.type);
+  const toReview = waiting(task) && s.status === "review";
+  return (
+    <div className="collapsible" data-row={task.id} data-delivered={(leaves && delivering) || undefined}>
       <div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 px-4 py-3.5 transition-colors hover:bg-page/70 md:grid-cols-[minmax(0,1fr)_104px_128px_40px] md:gap-x-4 md:px-5">
-          <div className="order-1 min-w-0">
-            <button type="button" onClick={() => openForm({ kind: "task", item: task })} className={`block max-w-full text-start font-semibold break-words transition-colors hover:text-b-700 md:truncate ${done ? "text-ink-3 line-through decoration-1" : ""}`}>
+        <div className="flex min-h-[54px] items-center gap-3 px-4 py-2 transition-colors hover:bg-page/70 @3xl:gap-4 @3xl:px-5">
+          <StatusRing title={task.title} {...s} />
+          <div className="min-w-0 flex-1">
+            <button type="button" onClick={() => openForm({ kind: "task", item: task })} className={`block max-w-full text-start leading-6 font-semibold break-words transition-colors hover:text-b-700 ${delivering ? "text-ink-3 line-through decoration-1" : task.status === "done" ? "text-ink-2" : ""}`}>
               {task.title}
             </button>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-[13px] text-ink-3">
+            <div className="flex flex-wrap items-center gap-x-2.5 text-[13px] leading-5 text-ink-3 empty:hidden">
               {showClient && (
-                <Link href={`/clients/${task.client_id}`} className="max-w-full truncate font-semibold text-ink-2 hover:text-b-700">
+                <Link href={`/clients/${task.client_id}`} className="max-w-full truncate font-semibold text-ink-2 hover:text-b-700 @3xl:hidden">
                   {clientName}
                 </Link>
               )}
-              <span>{typeLabel(task.type)}</span>
-              {packageName && <span className="text-b-700">ضمن «{packageName}»</span>}
-              <DueLabel task={task} today={today} />
-              <Assignee task={task} />
-            </p>
-            {task.notes && <p className="mt-1 truncate text-[13px] text-ink-3">{task.notes}</p>}
+              {showClient && <span>{type}</span>}
+              {packageName && <span className="min-w-0 truncate">ضمن «{packageName}»</span>}
+              {!dayShown && task.status !== "done" && task.due_date && <span className="@md:hidden"><DueLabel task={task} today={today} /></span>}
+              {(task.status === "doing" || task.status === "review") && <span className="@xl:hidden">{toReview ? <ReviewButton task={task} className="-my-1 py-1 font-bold text-b-700 underline underline-offset-4" /> : <StatusPill {...s} text />}</span>}
+              {priced && <span className="@3xl:hidden"><Price task={task} remaining={remaining} /></span>}
+              {task.assignment && <Assignee task={task} />}
+            </div>
+            {task.notes && <p className="truncate text-[13px] leading-5 text-ink-3">{task.notes}</p>}
           </div>
-          <div className="order-2 -me-2 self-start md:order-4 md:me-0 md:self-center">
-            <Menu label={`خيارات ${task.title}`} items={taskMenu(task, remaining)}>
+
+          {showClient && (
+            <Link href={`/clients/${task.client_id}`} className="hidden w-44 shrink-0 items-center gap-2 text-sm font-semibold text-ink-2 hover:text-b-700 @3xl:flex">
+              <ClientAvatar name={clientName} logo={logo} className="size-7 !text-xs" />
+              <span className="truncate">{clientName}</span>
+            </Link>
+          )}
+          {!showClient && <span className="max-w-24 shrink-0 truncate text-[13px] text-ink-3 @md:w-16 @xl:w-20">{type}</span>}
+          <div className="flex shrink-0 @md:w-28 @xl:w-32">
+            <DueMenu task={task} today={today} />
+          </div>
+          <div className="hidden w-24 shrink-0 flex-col text-sm leading-5 @3xl:flex">
+            <Price task={task} remaining={remaining} />
+          </div>
+          <div className="w-32 shrink-0 @max-xl:hidden">
+            {toReview ? <ReviewButton task={task} className="btn btn-soft btn-sm !px-3" /> : <StatusPill {...s} quiet />}
+          </div>
+          <div className="-me-2 shrink-0 @3xl:me-0">
+            <Menu label={`خيارات ${task.title}`} items={taskMenu(task, remaining, s.to)}>
               <EllipsisVertical className="size-[18px]" />
             </Menu>
-          </div>
-          <div className="order-3 md:order-3 md:justify-self-start">
-            <StatusMenu task={task} />
-          </div>
-          <div className="num order-4 text-end text-sm leading-5 md:order-2">
-            {!task.package_id && task.price > 0 && (
-              <>
-                <span className="block font-bold">{fmtNum(task.price, 2)}</span>
-                {remaining > 0 ? remaining < task.price ? <span className="block text-xs text-warn-ink">متبقٍ {fmtNum(remaining, 2)}</span> : <span className="block text-xs text-warn-ink">لم تُدفع</span> : <span className="block text-xs text-ok-ink">مدفوعة</span>}
-              </>
-            )}
           </div>
         </div>
       </div>

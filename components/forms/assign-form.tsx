@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Check, Download, Loader2, PencilLine, RotateCcw, UserPlus } from "lucide-react";
+import { Check, Download, Loader2, PencilLine, RotateCcw, TriangleAlert, UserPlus } from "lucide-react";
 import { deliveryFileUrl, getWork, requestChanges, saveAssignment } from "@/app/team-actions";
 import { fmtDate, toCairoDate } from "@/lib/format";
 import type { Assignment, Task } from "@/lib/types";
-import type { DeliveryFile } from "@/lib/work";
+import { hasAmount, type DeliveryFile } from "@/lib/work";
 import { useApp } from "../app-context";
 import { DeliveryCard } from "../delivery-card";
 import { ActionForm, Field, Select, Submit, Textarea } from "../form";
@@ -16,9 +16,11 @@ import { toast } from "../toast";
 import { Empty } from "../ui";
 
 /** حقول الإسناد، مشتركة بين نموذج المهمة ونافذة الإسناد */
-export function AssignFields({ assignment, notes }: { assignment?: Assignment; notes?: string | null }) {
+export function AssignFields({ assignment, notes, title }: { assignment?: Assignment; notes?: string | null; title?: string }) {
   const { team } = useApp();
   const [who, setWho] = useState(assignment?.member_id ?? "");
+  const [brief, setBrief] = useState(assignment?.brief ?? "");
+  const shows = hasAmount(brief) ? "التعليمات" : title && hasAmount(title) ? "العنوان" : "";
   return (
     <>
       <Field name="assignee" label="المسؤول عن التنفيذ">
@@ -37,7 +39,12 @@ export function AssignFields({ assignment, notes }: { assignment?: Assignment; n
       {who && (
         <>
           <Field name="brief" label="تعليمات للموظف" hint="هذا ما يراه الموظف مع العنوان والموعد. السعر وملاحظاتك الخاصة لا تظهر له.">
-            <Textarea name="brief" rows={4} defaultValue={assignment?.brief ?? ""} placeholder="المطلوب بالتفصيل، المقاسات، روابط الملفات…" />
+            <Textarea name="brief" rows={4} defaultValue={assignment?.brief ?? ""} onInput={(e) => setBrief(e.currentTarget.value)} placeholder="المطلوب بالتفصيل، المقاسات، روابط الملفات…" />
+            {shows && (
+              <p role="status" className="mt-1.5 flex items-start gap-1.5 text-[13px] font-semibold text-warn-ink">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> في {shows} مبلغ سيراه الموظف. احذفه إن كان يخص حساباتك.
+              </p>
+            )}
             {/* النسخ بقرار منك: الملاحظات خاصة، فلا تُملأ تلقائيًا */}
             {!assignment && notes && (
               <button
@@ -139,7 +146,7 @@ export function AssignPanel({ task, onDone }: { task: Task; onDone: () => void }
           }}
         >
           <input type="hidden" name="id" value={task.id} />
-          <AssignFields assignment={task.assignment} notes={task.notes} />
+          <AssignFields assignment={task.assignment} notes={task.notes} title={task.title} />
           <Submit className="btn btn-primary w-full">{task.assignment ? "حفظ الإسناد" : "إسناد المهمة"}</Submit>
         </ActionForm>
       ) : (

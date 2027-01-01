@@ -29,6 +29,8 @@ export interface FormDefaults {
   month?: string;
   request?: string;
   move?: MoveKind;
+  /** الحقل الذي يبدأ عنده المؤشر */
+  focus?: "due_date";
 }
 export type FormReq =
   | { kind: "task"; item?: Task; copy?: boolean; defaults?: FormDefaults }

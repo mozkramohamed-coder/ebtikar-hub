@@ -16,6 +16,7 @@ export function TaskForm({ task, copy = false, defaults, onDone }: { task?: Task
   const [client, setClient] = useState(task?.client_id ?? defaults?.client ?? "");
   const [pkg, setPkg] = useState(task?.package_id ?? defaults?.pkg ?? "");
   const [customType, setCustomType] = useState(false);
+  const [title, setTitle] = useState(task?.title ?? "");
   const pkgs = packages.filter((k) => k.client_id === client && (!k.hidden || k.id === task?.package_id));
   return (
     <ActionForm
@@ -29,7 +30,7 @@ export function TaskForm({ task, copy = false, defaults, onDone }: { task?: Task
     >
       {editing && <input type="hidden" name="id" value={task.id} />}
       <Field name="title" label="عنوان المهمة" required>
-        <Input name="title" defaultValue={task?.title} placeholder="مثال: تصميم ٤ منشورات لشهر يناير" autoFocus />
+        <Input name="title" defaultValue={task?.title} onInput={(e) => setTitle(e.currentTarget.value)} placeholder="مثال: تصميم ٤ منشورات لشهر يناير" autoFocus />
       </Field>
       <Field name="client_id" label="العميل" required>
         <Select name="client_id" defaultValue={client} onChange={(e) => (setClient(e.target.value), setPkg(""))}>
@@ -89,7 +90,7 @@ export function TaskForm({ task, copy = false, defaults, onDone }: { task?: Task
           <Input name="price" inputMode="decimal" defaultValue={task?.price ? String(task.price) : ""} placeholder="٠" disabled={!!pkg} dir="ltr" className="field-input text-right" />
         </Field>
         <Field name="due_date" label="الموعد النهائي">
-          <Input name="due_date" type="date" defaultValue={copy ? "" : (task?.due_date ?? defaults?.date ?? "")} />
+          <Input name="due_date" type="date" defaultValue={copy ? "" : (task?.due_date ?? defaults?.date ?? "")} data-focus={defaults?.focus === "due_date" ? "" : undefined} />
         </Field>
       </div>
       <Field name="hours" label="الساعات المتوقعة" hint="اختياري. يُحسب منه متوسط قيمة ساعتك في التقارير.">
@@ -98,7 +99,7 @@ export function TaskForm({ task, copy = false, defaults, onDone }: { task?: Task
       <Field name="notes" label="ملاحظات">
         <Textarea name="notes" defaultValue={task?.notes ?? ""} placeholder="تفاصيل، روابط، ملاحظات العميل…" />
       </Field>
-      {(team.length > 0 || task?.assignment) && <AssignFields assignment={task?.assignment} />}
+      {(team.length > 0 || task?.assignment) && <AssignFields assignment={task?.assignment} title={title} />}
       <div className="sheet-footer">
         <Submit className="btn btn-primary w-full">{editing ? "حفظ التعديلات" : "إضافة المهمة"}</Submit>
       </div>

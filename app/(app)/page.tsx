@@ -4,6 +4,7 @@ import { payrollDue, totals } from "@/lib/accounts";
 import { getData } from "@/lib/data";
 import { addDays, addMonths, diffDays, fmtDate, fmtDateFull, fmtMonth, fmtMonthShort, fmtNum, fmtTime, fmtWeekday, money, monthOf, toCairoDate } from "@/lib/format";
 import { count } from "@/lib/plural";
+import { waiting } from "@/lib/task-groups";
 import { dueSubscriptions, missingFixed } from "@/lib/recurring";
 import { AddButton } from "@/components/add-buttons";
 import { C_IN, C_OUT, ColumnChart } from "@/components/charts";
@@ -30,7 +31,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const overdue = open.filter((t) => t.due_date && diffDays(t.due_date, d.today) < 0).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
   const dueToday = open.filter((t) => t.due_date === d.today);
   const goal = d.profile?.monthly_goal ?? 0;
-  const focus = [...overdue, ...dueToday];
+  // ما سلّمه الفريق أولًا: اعتماده بضغطة ويُنهي المهمة
+  const review = open.filter(waiting);
+  const focus = [...review, ...[...overdue, ...dueToday].filter((t) => !waiting(t))];
   const next = open.filter((t) => t.due_date && t.due_date > d.today).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
   const list = focus.length ? focus.slice(0, FOCUS) : next.slice(0, 4);
 
@@ -49,7 +52,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   // فات موعدها أو يحين خلال ٣ أيام
   const bills = d.bills.filter((b) => diffDays(b.spent_at, d.today) <= 3);
 
-  const status = overdue.length ? `لديك ${count(overdue.length, "overdue")}` : dueToday.length ? `${count(dueToday.length, "task")} موعدها اليوم` : d.clients.length ? "لا شيء متأخر، عمل رائع" : "لنبدأ";
+  const status = review.length ? `${count(review.length, "task")} بانتظار مراجعتك` : overdue.length ? `لديك ${count(overdue.length, "overdue")}` : dueToday.length ? `${count(dueToday.length, "task")} موعدها اليوم` : d.clients.length ? "لا شيء متأخر، عمل رائع" : "لنبدأ";
 
   return (
     <>
@@ -133,9 +136,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 }
               >
                 {list.length ? (
-                  <div className="divide-y divide-line">
+                  <div className="@container divide-y divide-line">
                     {list.map((t) => (
-                      <TaskRow key={t.id} task={t} clientName={d.clientMap.get(t.client_id)?.name ?? ""} remaining={d.ledgers.get(t.client_id)?.taskRemaining.get(t.id) ?? 0} today={d.today} packageName={t.package_id ? pkgName.get(t.package_id) : undefined} />
+                      <TaskRow key={t.id} leaves task={t} clientName={d.clientMap.get(t.client_id)?.name ?? ""} logo={d.clientMap.get(t.client_id)?.logo_path} remaining={d.ledgers.get(t.client_id)?.taskRemaining.get(t.id) ?? 0} today={d.today} packageName={t.package_id ? pkgName.get(t.package_id) : undefined} />
                     ))}
                   </div>
                 ) : (

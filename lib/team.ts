@@ -56,6 +56,17 @@ export async function assignTask(sb: SupabaseClient, taskId: string, a: AssignIn
   return null;
 }
 
+/** يبلّغ الموظف بتغيّر موعد مهمته. لا يفعل شيئًا إن لم تكن مسندة أو كانت مسلّمة */
+export async function notifyDue(sb: SupabaseClient, taskId: string) {
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const { data } = await sb.from("task_assignments").select("member_id, tasks(title, status, due_date)").eq("task_id", taskId).maybeSingle();
+  const t = data?.tasks as unknown as { title: string; status: string; due_date: string | null } | null;
+  if (!data || !t || t.status === "done") return;
+  const due = t.due_date ? fmtDateFull(t.due_date) : "بلا موعد محدد";
+  const title = `تغيّر موعد التسليم: ${t.title}`;
+  await notify({ userId: data.member_id, kind: "assigned", title, body: `الموعد الجديد: ${due}`, url: `/my/t/${taskId}`, email: { subject: title, lines: [{ label: "المهمة", value: t.title }, { label: "موعد التسليم", value: due }], cta: "افتح المهمة" } });
+}
+
 /** يبلّغ الموظف باعتماد عمله. يُستدعى بعد الرد، ولا يفعل شيئًا إن لم تكن المهمة مسندة */
 export async function notifyApproved(sb: SupabaseClient, taskId: string) {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return;

@@ -92,7 +92,7 @@ export default async function ClientPage({ params, searchParams }: P) {
         <Section flush title="المهام" hint={tasks.length ? `${openN ? `المفتوح ${fmtNum(openN)} من ` : ""}${fmtNum(tasks.length)}` : undefined}>
           {tasks.length ? (
             <>
-              <div className="divide-y divide-line">
+              <div className="@container divide-y divide-line">
                 {tasks.slice(0, Math.max(SHOWN, openN)).map((t) => (
                   <TaskRow key={t.id} task={t} clientName={c.name} showClient={false} remaining={l.taskRemaining.get(t.id) ?? 0} today={d.today} packageName={t.package_id ? pkgName.get(t.package_id) : undefined} />
                 ))}

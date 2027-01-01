@@ -55,6 +55,33 @@ export function SkeletonRows({ rows = 6, className = "" }: { rows?: number; clas
   );
 }
 
+/** صفوف المهام بنفس ارتفاع الصف الحقيقي وأعمدته */
+export function SkeletonTasks({ rows = 3, head = true, className = "" }: { rows?: number; head?: boolean; className?: string }) {
+  return (
+    <div className={className}>
+      {head && (
+        <div className="mb-2 flex h-10 items-center px-1">
+          <Skeleton className="h-5 w-28" />
+        </div>
+      )}
+      <div className="card divide-y divide-line">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex h-[60px] items-center gap-3 px-4 md:gap-4 md:px-5">
+            <Skeleton className="size-6 shrink-0" rounded="rounded-full" />
+            <div className="min-w-0 flex-1">
+              <Skeleton className="h-4 w-40 max-w-full" />
+              <Skeleton className="mt-2 h-3 w-24" />
+            </div>
+            <Skeleton className="h-4 w-32 max-md:hidden" />
+            <Skeleton className="h-4 w-20 max-md:hidden" />
+            <Skeleton className="h-7 w-24 max-sm:hidden" rounded="rounded-full" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function SkeletonChips({ n = 5 }: { n?: number }) {
   return (
     <div className="mb-5 flex gap-2 overflow-hidden">

@@ -60,6 +60,13 @@ export async function prepareUpload(taskId: string, files: { name: string; size:
   }
 }
 
+/** التسليم ينقل المهمة وحده إلى «قيد المراجعة». يرجع true إن فشل النقل */
+async function toReview(id: string): Promise<boolean> {
+  const { error } = await supabaseAdmin().from("tasks").update({ status: "review" }).eq("id", id).in("status", ["todo", "doing"]);
+  if (error) console.error("[work] status", error.message);
+  return !!error;
+}
+
 const Submit = z.object({
   id: z.string().uuid(),
   note: z.string().trim().max(2000, "الملاحظة أطول من المسموح (٢٠٠٠ حرف)."),
@@ -74,7 +81,9 @@ export async function submitWork(taskId: string, input: z.input<typeof Submit>):
   const p = Submit.safeParse(input);
   if (!p.success) return { error: p.error.issues[0]?.message ?? FAIL };
   const { id, note } = p.data;
-  if (t.deliveries.some((d) => d.id === id)) return {}; // إعادة إرسال بعد انقطاع الشبكة: وصل من قبل
+  // إعادة إرسال بعد انقطاع الشبكة: التسليم وصل من قبل، فنتأكد فقط أن المهمة انتقلت
+  const sent = t.deliveries.find((d) => d.id === id);
+  if (sent) return !sent.feedback_at && (await toReview(t.id)) ? { error: FAIL } : {};
   if (t.status === "done") return { error: DONE };
   if (t.deliveries.length >= MAX_DELIVERIES) return { error: "وصلت هذه المهمة إلى الحد الأقصى من التسليمات." };
   const url = p.data.url ? normUrl(p.data.url) : null;
@@ -94,8 +103,7 @@ export async function submitWork(taskId: string, input: z.input<typeof Submit>):
       .maybeSingle();
     if (error) throw error;
     if (!row) return {};
-    const up = await db.from("tasks").update({ status: "review" }).eq("id", t.id).in("status", ["todo", "doing"]);
-    if (up.error) console.error("[work] status", up.error.message);
+    const stuck = await toReview(t.id);
 
     const what = [files.length ? count(files.length, "file") : "", url ? "رابط" : ""].filter(Boolean).join(" و") || "ملاحظة";
     notifyLater({
@@ -116,7 +124,7 @@ export async function submitWork(taskId: string, input: z.input<typeof Submit>):
       },
     });
     revalidatePath("/my", "layout");
-    return {};
+    return stuck ? { error: FAIL } : {};
   } catch (e) {
     console.error("[work] submit", (e as Error).message);
     return { error: FAIL };

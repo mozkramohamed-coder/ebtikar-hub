@@ -1,19 +1,22 @@
-import { Skeleton, SkeletonChips, SkeletonPage, SkeletonRows } from "@/components/skeleton";
+import { Skeleton, SkeletonChips, SkeletonPage, SkeletonTasks } from "@/components/skeleton";
 
 export default function Loading() {
   return (
     <SkeletonPage>
-      <div className="mb-3 flex gap-3">
-        <Skeleton className="h-11 w-full sm:w-80" rounded="rounded-xl" />
-        <Skeleton className="ms-auto h-11 w-40 shrink-0" rounded="rounded-xl" />
+      <div className="flex gap-2">
+        <Skeleton className="h-11 w-full md:w-80" rounded="rounded-xl" />
+        <Skeleton className="h-11 w-11 shrink-0 md:hidden" rounded="rounded-xl" />
+        <Skeleton className="my-1 h-9 w-40 max-md:hidden" rounded="rounded-full" />
+        <Skeleton className="my-1 h-9 w-36 max-md:hidden" rounded="rounded-full" />
       </div>
-      <div className="*:!mb-2.5">
-        <SkeletonChips n={6} />
-        <SkeletonChips n={3} />
+      <div className="mt-3 mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 *:!mb-0 md:mb-6">
+        <SkeletonChips n={5} />
+        <Skeleton className="ms-auto h-[46px] w-full md:w-80" rounded="rounded-xl" />
       </div>
-      <span className="mb-5 block" />
-      <SkeletonRows rows={4} className="mb-5" />
-      <SkeletonRows rows={3} />
+      <div className="space-y-6 md:space-y-7">
+        <SkeletonTasks rows={2} />
+        <SkeletonTasks rows={5} />
+      </div>
     </SkeletonPage>
   );
 }
