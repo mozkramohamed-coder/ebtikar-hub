@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { ArrowLeft, CalendarClock, CircleDollarSign, ListChecks, PartyPopper, Sparkles, TrendingUp, Wallet } from "lucide-react";
+import { ArrowLeft, Banknote, CalendarClock, CircleDollarSign, ListChecks, PartyPopper, ReceiptText, Sparkles, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { payrollDue, totals } from "@/lib/accounts";
 import { getData } from "@/lib/data";
-import { addDays, addMonths, diffDays, fmtDate, fmtDateFull, fmtMonth, fmtMonthShort, fmtNum, fmtTime, fmtWeekday, monthOf, toCairoDate } from "@/lib/format";
+import { addDays, addMonths, diffDays, fmtDate, fmtDateFull, fmtMonth, fmtMonthShort, fmtNum, fmtTime, fmtWeekday, money, monthOf, toCairoDate } from "@/lib/format";
 import { count } from "@/lib/plural";
 import { dueSubscriptions, missingFixed } from "@/lib/recurring";
 import { AddButton } from "@/components/add-buttons";
@@ -22,10 +23,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const ym = monthOf(d.today);
   const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone: "Africa/Cairo" }).format(new Date()));
 
-  const sumPay = (m: string) => d.payments.reduce((s, p) => (monthOf(p.paid_at) === m ? s + p.amount : s), 0);
-  const sumExp = (m: string) => d.expenses.reduce((s, e) => (monthOf(e.spent_at) === m ? s + e.amount : s), 0);
-  const collected = sumPay(ym);
-  const spent = sumExp(ym);
+  const books = (m: string) => totals(d, (x) => monthOf(x) === m);
+  const now = books(ym);
+  const collected = now.clients;
   const open = d.tasks.filter((t) => t.status !== "done");
   const overdue = open.filter((t) => t.due_date && diffDays(t.due_date, d.today) < 0).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
   const dueToday = open.filter((t) => t.due_date === d.today);
@@ -41,10 +41,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     .filter((x) => x.r > 0)
     .sort((a, b) => b.r - a.r);
   const owed = debtors.reduce((s, x) => s + x.r, 0);
-  const chart = Array.from({ length: 6 }, (_, i) => addMonths(ym, i - 5)).map((m) => ({ label: fmtMonthShort(m), full: fmtMonth(m), partial: m === ym, values: { in: sumPay(m), out: sumExp(m) } }));
+  const chart = Array.from({ length: 6 }, (_, i) => addMonths(ym, i - 5)).map((m) => ({ label: fmtMonthShort(m), full: fmtMonth(m), partial: m === ym, values: { in: books(m).income, out: books(m).costs } }));
   const pkgName = new Map(d.packages.map((k) => [k.id, k.name]));
   const subs = dueSubscriptions(d.clients, d.packages, d.today).map((c) => ({ id: c.id, name: c.name, fee: c.monthly_fee ?? 0 }));
-  const fixed = missingFixed(d.expenses, d.today);
+  const fixed = missingFixed([...d.expenses, ...d.bills], d.today);
+  const salaries = d.acc ? payrollDue(d, d.today) : null;
+  // فات موعدها أو يحين خلال ٣ أيام
+  const bills = d.bills.filter((b) => diffDays(b.spent_at, d.today) <= 3);
 
   const status = overdue.length ? `لديك ${count(overdue.length, "overdue")}` : dueToday.length ? `${count(dueToday.length, "task")} موعدها اليوم` : d.clients.length ? "لا شيء متأخر، عمل رائع" : "لنبدأ";
 
@@ -80,10 +83,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       ) : (
         <>
           <Stats>
-            <StatCard icon={CircleDollarSign} tone="ok" label="المحصَّل هذا الشهر" value={<Amount n={collected} />} hint={goal ? `${fmtNum((collected / goal) * 100)}٪ من الهدف` : `الشهر الماضي ${fmtNum(sumPay(addMonths(ym, -1)))}`} href="/money?tab=payments" />
-            <StatCard icon={Wallet} tone="warn" label="مستحق على العملاء" value={<Amount n={owed} />} hint={debtors.length ? `على ${count(debtors.length, "client")}` : "الكل سدّد ما عليه"} href="/money" />
+            <StatCard icon={CircleDollarSign} tone="ok" label="المحصَّل هذا الشهر" value={<Amount n={collected} />} hint={goal ? `${fmtNum((collected / goal) * 100)}٪ من الهدف` : `الشهر الماضي ${fmtNum(books(addMonths(ym, -1)).clients)}`} href="/money/dues?tab=payments" />
+            <StatCard icon={Wallet} tone="warn" label="مستحق على العملاء" value={<Amount n={owed} />} hint={debtors.length ? `على ${count(debtors.length, "client")}` : "الكل سدّد ما عليه"} href="/money/dues" />
             <StatCard icon={ListChecks} tone={overdue.length ? "bad" : "b"} label="مهام مفتوحة" value={<CountUp value={open.length} />} hint={overdue.length ? `منها ${count(overdue.length, "overdue")}` : "لا شيء متأخر"} href="/tasks" />
-            <StatCard icon={TrendingUp} tone="navy" label="صافي الشهر" value={<Amount n={collected - spent} />} hint={`المصروفات ${fmtNum(spent)}`} href="/reports" />
+            <StatCard icon={TrendingUp} tone="navy" label="صافي الشهر" value={<Amount n={now.profit} />} hint={`${now.salaries ? "المصروفات والمرتبات" : "المصروفات"} ${fmtNum(now.costs)}`} href="/money" />
           </Stats>
 
           {goal > 0 ? (
@@ -102,6 +105,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               </Link>{" "}
               لتتابع تقدّمك نحوه من هنا.
             </p>
+          )}
+
+          {(salaries || bills.length > 0) && (
+            <div className="mt-3 grid gap-3 md:mt-4 md:gap-4 lg:grid-flow-col lg:auto-cols-fr">
+              {salaries && <DueLink href={salaries.month === ym ? "/money/salaries" : `/money/salaries?month=${salaries.month}`} icon={Banknote} title={`مرتبات ${fmtMonth(salaries.month)} لم تُصرف`} text={`${count(salaries.rows.length, "salary")} بإجمالي ${money(salaries.total)}`} />}
+              {bills.length > 0 && <DueLink href="/money/expenses#bills" icon={ReceiptText} title={bills.length === 1 ? `فاتورة «${bills[0].title}»` : `${count(bills.length, "bill")} حان موعدها`} text={`بإجمالي ${money(bills.reduce((s, b) => s + b.amount, 0))}`} />}
+            </div>
           )}
 
           {(subs.length > 0 || fixed.length > 0) && (
@@ -133,19 +143,19 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 )}
               </Section>
               <Section
-                title="الدخل والمصروفات"
+                title="الدخل والخرج"
                 hint="آخر ٦ أشهر. الشهر الجاري بلون أفتح لأنه لم ينتهِ."
                 action={
-                  <Link href="/reports" className="btn btn-ghost btn-sm -me-2">
-                    التقارير <ArrowLeft className="size-4" aria-hidden />
+                  <Link href="/money" className="btn btn-ghost btn-sm -me-2">
+                    الحسابات <ArrowLeft className="size-4" aria-hidden />
                   </Link>
                 }
               >
                 <ColumnChart
                   data={chart}
                   series={[
-                    { key: "in", label: "المحصَّل", color: C_IN },
-                    { key: "out", label: "المصروفات", color: C_OUT },
+                    { key: "in", label: "الدخل", color: C_IN },
+                    { key: "out", label: d.staff.length ? "المصروفات والمرتبات" : "المصروفات", color: C_OUT },
                   ]}
                 />
               </Section>
@@ -213,3 +223,16 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     </>
   );
 }
+
+const DueLink = ({ href, icon: Icon, title, text }: { href: string; icon: LucideIcon; title: string; text: string }) => (
+  <Link href={href} className="card group flex items-center gap-3 p-4 transition hover:border-[color:var(--color-b-300)]">
+    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-warn-bg text-warn-ink">
+      <Icon className="size-5" aria-hidden />
+    </span>
+    <span className="min-w-0 flex-1">
+      <span className="block truncate font-semibold">{title}</span>
+      <span className="num block truncate text-[13px] text-ink-3">{text}</span>
+    </span>
+    <ArrowLeft className="size-4 shrink-0 text-ink-3 transition-transform group-hover:-translate-x-0.5" aria-hidden />
+  </Link>
+);

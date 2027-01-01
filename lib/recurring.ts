@@ -12,18 +12,19 @@ export function dueSubscriptions(clients: Client[], packages: Package[], today: 
 export const subscriptionName = (today: string) => `اشتراك ${fmtMonth(monthOf(today))}`;
 
 /** المصروفات الثابتة المسجلة الشهر الماضي ولم تُسجَّل هذا الشهر، بتاريخ اليوم نفسه من هذا الشهر (وليس في المستقبل) */
-export function missingFixed(expenses: Expense[], today: string): Pick<Expense, "title" | "category" | "amount" | "monthly" | "spent_at">[] {
+type Fixed = Pick<Expense, "title" | "category" | "amount" | "monthly" | "spent_at" | "method">;
+export function missingFixed(expenses: Expense[], today: string): Fixed[] {
   const ym = monthOf(today);
   const prev = addMonths(ym, -1);
   const have = new Set(expenses.filter((e) => monthOf(e.spent_at) === ym).map((e) => normAr(e.title)));
-  const out = new Map<string, Pick<Expense, "title" | "category" | "amount" | "monthly" | "spent_at">>();
+  const out = new Map<string, Fixed>();
   for (const e of expenses) {
     const k = normAr(e.title);
     if (!e.monthly || monthOf(e.spent_at) !== prev || have.has(k) || out.has(k)) continue;
     const same = `${ym}-${e.spent_at.slice(8)}`;
     const end = monthEnd(ym);
     const date = same > end ? end : same;
-    out.set(k, { title: e.title, category: e.category, amount: e.amount, monthly: true, spent_at: date > today ? today : date });
+    out.set(k, { title: e.title, category: e.category, amount: e.amount, monthly: true, spent_at: date > today ? today : date, ...(e.method && { method: e.method }) });
   }
   return [...out.values()];
 }

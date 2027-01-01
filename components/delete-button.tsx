@@ -2,10 +2,11 @@
 
 import { Trash2 } from "lucide-react";
 import { deleteAppointment, deleteExpense, deletePackage, deletePayment, deleteTask } from "@/app/actions";
+import { deleteEntry, deleteMove } from "@/app/money-actions";
 import { confirm } from "./modal";
 import { toast } from "./toast";
 
-const FNS = { payment: deletePayment, expense: deleteExpense, package: deletePackage, appointment: deleteAppointment, task: deleteTask };
+const FNS = { payment: deletePayment, expense: deleteExpense, package: deletePackage, appointment: deleteAppointment, task: deleteTask, entry: deleteEntry, move: deleteMove };
 export type DeleteKind = keyof typeof FNS;
 
 /** يسأل، ثم يطوي الصف فورًا ويحذف؛ وإن فشل الحذف يعود الصف مع رسالة */

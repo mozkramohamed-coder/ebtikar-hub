@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Bell, LogOut, Menu as MenuIcon, Plus, Search, Settings, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { fmtNum } from "@/lib/format";
+import { useApp } from "./app-context";
 import { openForm } from "./form-host";
 import { Menu } from "./menu";
 import { NAV, QUICK_ADD } from "./nav-items";
@@ -18,7 +19,7 @@ interface Counts {
   requests: number;
 }
 const active = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
-const quick = QUICK_ADD.map((a) => ({ label: a.label, icon: a.icon, ...(a.kind ? { onSelect: () => openForm({ kind: a.kind }) } : { href: a.href }) }));
+const quick = (acc: boolean) => QUICK_ADD.filter((a) => acc || !a.acc).map((a) => ({ label: a.label, icon: a.icon, ...(a.kind ? { onSelect: () => openForm({ kind: a.kind }) } : { href: a.href }) }));
 
 function NavList({ onNavigate, counts }: { onNavigate?: () => void; counts: Counts }) {
   const path = usePathname();
@@ -76,6 +77,7 @@ function Account({ name, email, onNavigate }: { name: string; email: string; onN
 }
 
 export function Sidebar({ name, email, counts }: { name: string; email: string; counts: Counts }) {
+  const { acc } = useApp();
   return (
     <aside className="sticky top-0 hidden h-dvh w-[264px] shrink-0 flex-col overflow-y-auto bg-navy p-4 [scrollbar-width:thin] lg:flex">
       <Link href="/" className="mb-6 mt-2 block self-start px-2" aria-label="الرئيسية">
@@ -89,7 +91,7 @@ export function Sidebar({ name, email, counts }: { name: string; email: string; 
             Ctrl K
           </kbd>
         </button>
-        <Menu label="إضافة سريعة" title="إضافة سريعة" className="grid size-10 shrink-0 place-items-center rounded-xl bg-spark text-navy transition hover:brightness-95 active:scale-90" items={quick}>
+        <Menu label="إضافة سريعة" title="إضافة سريعة" className="grid size-10 shrink-0 place-items-center rounded-xl bg-spark text-navy transition hover:brightness-95 active:scale-90" items={quick(acc)}>
           <Plus className="size-5" strokeWidth={2.5} />
         </Menu>
       </div>
@@ -102,6 +104,7 @@ export function Sidebar({ name, email, counts }: { name: string; email: string; 
 /** الشريط العلوي والقائمة الجانبية والشريط السفلي على الجوال */
 export function MobileBar({ name, email, counts }: { name: string; email: string; counts: Counts }) {
   const path = usePathname();
+  const { acc } = useApp();
   const ref = useRef<HTMLDialogElement>(null);
   const close = () => ref.current?.close();
   useEffect(() => ref.current?.close(), [path]);
@@ -158,7 +161,7 @@ export function MobileBar({ name, email, counts }: { name: string; email: string
         {tab(NAV[0])}
         {tab(NAV[1])}
         <div className="grid place-items-center">
-          <Menu label="إضافة سريعة" className="group grid size-[52px] -translate-y-3 place-items-center rounded-2xl bg-b-600 text-white shadow-[0_8px_20px_rgb(81_70_225/0.4)] transition active:scale-90" items={quick}>
+          <Menu label="إضافة سريعة" className="group grid size-[52px] -translate-y-3 place-items-center rounded-2xl bg-b-600 text-white shadow-[0_8px_20px_rgb(81_70_225/0.4)] transition active:scale-90" items={quick(acc)}>
             <Plus className="size-6" strokeWidth={2.5} />
           </Menu>
         </div>

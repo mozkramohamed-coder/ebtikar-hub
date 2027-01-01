@@ -7,14 +7,14 @@ import { useProgress } from "./progress-bar";
 import { fmtNum } from "@/lib/format";
 
 export type Params = Record<string, string | undefined>;
-const href = (base: string, p: Params) => {
+export const href = (base: string, p: Params) => {
   const q = new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][]).toString();
   return q ? `${base}?${q}` : base;
 };
 const plain = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
 /** تنقل يبقي الصفحة ظاهرة حتى تصل الجديدة، ويُظهر الاختيار فورًا */
-function useNav(current: string) {
+export function useNav(current: string) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [value, set] = useOptimistic(current);

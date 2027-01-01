@@ -1,9 +1,10 @@
-import { getData } from "@/lib/data";
+import { getData, type Data } from "@/lib/data";
+import { bookMonths, journal, JOURNAL_LABELS, netOf, totals, type JournalRow, type Totals } from "@/lib/accounts";
 import { dueItems, moneyScope, parseMoneyFilter, type DueItem } from "@/lib/filters";
-import { METHOD_LABELS, STATUS_LABELS } from "@/lib/constants";
+import { ENTRY_LABELS, METHOD_LABELS, STATUS_LABELS, WALLET_LABELS } from "@/lib/constants";
 import { fmtDateFull, fmtMonth, monthOf } from "@/lib/format";
-import { buildXlsx, tableSheet, xlsxResponse } from "@/lib/xlsx";
-import type { Client, Payment } from "@/lib/types";
+import { buildXlsx, tableSheet, xlsxResponse, type Sheet } from "@/lib/xlsx";
+import type { Client, Expense, Payment, Payslip, StaffEntry } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -91,5 +92,101 @@ export async function GET(req: Request) {
     months,
   );
 
-  return xlsxResponse(buildXlsx([paySheet, dueSheet, balSheet, monthSheet]), `money-${d.today}.xlsx`, `الحسابات-${d.today}.xlsx`);
+  // أوراق العمل كله لا تُنسب لعميل بعينه
+  const books = f.client ? [] : bookSheets(d, f.month, filterText);
+  return xlsxResponse(buildXlsx([...books, paySheet, dueSheet, balSheet, monthSheet]), `money-${d.today}.xlsx`, `الحسابات-${d.today}.xlsx`);
+}
+
+/** قائمة الدخل وكل الحركات والمصروفات والمرتبات */
+function bookSheets(d: Data, month: string, sub: string): Sheet[] {
+  const on = (date: string) => month === "all" || monthOf(date) === month;
+  const who = new Map(d.staff.map((s) => [s.id, s.name]));
+  type M = Totals & { month: string };
+  const income: M[] = (month === "all" ? bookMonths(d, d.today) : [month]).map((m) => ({ month: m, ...totals(d, (x) => monthOf(x) === m) }));
+  const sheets = [
+    tableSheet<M>(
+      "الدخل والربح",
+      ["الدخل والخرج وصافي الربح شهرًا بشهر", `${sub} • كل مبلغ محسوب في شهر دفعه`],
+      [
+        { header: "الشهر", width: 18, value: (x) => fmtMonth(x.month) },
+        { header: "من العملاء", width: 14, kind: "money", sum: true, value: (x) => x.clients },
+        { header: "دخل آخر", width: 13, kind: "money", sum: true, value: (x) => x.other },
+        { header: "إجمالي الدخل", width: 15, kind: "money", sum: true, value: (x) => x.income },
+        { header: "المصروفات", width: 14, kind: "money", sum: true, value: (x) => x.expenses },
+        { header: "المرتبات والسلف", width: 16, kind: "money", sum: true, value: (x) => x.salaries },
+        { header: "صافي الربح", width: 15, kind: "money", sum: true, value: (x) => x.profit },
+        { header: "سحب لنفسك", width: 13, kind: "money", sum: true, value: (x) => x.draws },
+        { header: "إضافة مال", width: 13, kind: "money", sum: true, value: (x) => x.deposits },
+      ],
+      income,
+    ),
+    tableSheet<JournalRow>(
+      "كل الحركات",
+      ["كل حركات المال", `${sub} • الموجب دخل والسالب خرج`],
+      [
+        { header: "التاريخ", width: 13, kind: "date", value: (r) => r.date },
+        { header: "النوع", width: 18, value: (r) => JOURNAL_LABELS[r.kind] },
+        { header: "البيان", width: 30, value: (r) => r.title },
+        { header: "المبلغ", width: 14, kind: "money", value: (r) => r.amount },
+        { header: "المكان", width: 24, value: (r) => (r.to ? `من ${WALLET_LABELS[r.method]} إلى ${WALLET_LABELS[r.to]}` : WALLET_LABELS[r.method]) },
+        { header: "ملاحظة", width: 30, kind: "note", value: (r) => r.note },
+      ],
+      journal(d, (id) => d.clientMap.get(id)?.name ?? "").filter((r) => on(r.date)),
+    ),
+  ];
+  const expenses = d.expenses.filter((e) => on(e.spent_at));
+  if (expenses.length || d.bills.length)
+    sheets.push(
+      tableSheet<Expense>(
+        "المصروفات",
+        ["المصروفات، وأولها ما لم يُدفع بعد", sub],
+        [
+          { header: "التاريخ", width: 13, kind: "date", value: (e) => e.spent_at },
+          { header: "البند", width: 28, value: (e) => e.title },
+          { header: "التصنيف", width: 20, value: (e) => e.category || "أخرى" },
+          { header: "المدفوع", width: 14, kind: "money", sum: true, value: (e) => (e.paid === false ? null : e.amount) },
+          { header: "لم يُدفع بعد", width: 14, kind: "money", sum: true, value: (e) => (e.paid === false ? e.amount : null) },
+          { header: "الطريقة", width: 14, value: (e) => (e.paid !== false && e.method ? METHOD_LABELS[e.method] : "") },
+        ],
+        [...d.bills, ...expenses],
+      ),
+    );
+  const slips = d.payslips.filter((p) => on(p.paid_at));
+  if (slips.length)
+    sheets.push(
+      tableSheet<Payslip>(
+        "المرتبات",
+        ["المرتبات المصروفة", sub],
+        [
+          { header: "الموظف", width: 24, value: (p) => who.get(p.staff_id) ?? "" },
+          { header: "عن شهر", width: 16, value: (p) => fmtMonth(p.month) },
+          { header: "الراتب", width: 13, kind: "money", sum: true, value: (p) => p.base },
+          { header: "مكافآت", width: 13, kind: "money", sum: true, value: (p) => p.bonus },
+          { header: "خصومات", width: 13, kind: "money", sum: true, value: (p) => p.deduction },
+          { header: "من السلف", width: 13, kind: "money", sum: true, value: (p) => p.advance },
+          { header: "ما استلمه", width: 14, kind: "money", sum: true, value: netOf },
+          { header: "تاريخ الصرف", width: 13, kind: "date", value: (p) => p.paid_at },
+          { header: "الطريقة", width: 14, value: (p) => METHOD_LABELS[p.method] },
+        ],
+        slips,
+      ),
+    );
+  const entries = d.entries.filter((e) => on(e.on_date));
+  if (entries.length)
+    sheets.push(
+      tableSheet<StaffEntry>(
+        "السلف والمكافآت",
+        ["السلف والمكافآت والخصومات", sub],
+        [
+          { header: "التاريخ", width: 13, kind: "date", value: (e) => e.on_date },
+          { header: "الموظف", width: 24, value: (e) => who.get(e.staff_id) ?? "" },
+          { header: "النوع", width: 10, value: (e) => ENTRY_LABELS[e.kind] },
+          { header: "المبلغ", width: 13, kind: "money", value: (e) => e.amount },
+          { header: "في مرتب", width: 16, value: (e) => (e.kind === "advance" ? "" : fmtMonth(e.month)) },
+          { header: "ملاحظة", width: 30, kind: "note", value: (e) => e.note },
+        ],
+        entries,
+      ),
+    );
+  return sheets;
 }

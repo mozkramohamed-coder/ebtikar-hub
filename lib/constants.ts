@@ -1,4 +1,4 @@
-import type { Method, TaskStatus, Task } from "./types";
+import type { EntryKind, Method, MoveKind, TaskStatus, Task } from "./types";
 
 export const STATUS_LABELS: Record<TaskStatus, string> = {
   todo: "لم يبدأ",
@@ -24,6 +24,15 @@ export const METHOD_LABELS: Record<Method, string> = {
   bank: "تحويل بنكي",
 };
 
+export const METHODS = Object.keys(METHOD_LABELS) as Method[];
+
+/** أسماء أماكن المال في الخزنة */
+export const WALLET_LABELS: Record<Method, string> = { cash: "نقدًا", vodafone: "فودافون كاش", instapay: "إنستاباي", bank: "البنك" };
+
+export const ENTRY_LABELS: Record<EntryKind, string> = { advance: "سلفة", bonus: "مكافأة", deduction: "خصم" };
+
+export const MOVE_LABELS: Record<MoveKind, string> = { income: "دخل آخر", draw: "سحب لنفسك", deposit: "إضافة مال", transfer: "تحويل بين حساباتك", adjust: "تصحيح الرصيد" };
+
 export const TYPE_LABELS: Record<string, string> = {
   design: "تصميم",
   photo: "تصوير",
@@ -43,4 +52,6 @@ export function allTypes(tasks: Pick<Task, "type">[]): string[] {
   return [...BASE_TYPES, ...extra];
 }
 
-export const EXPENSE_CATEGORIES = ["برامج واشتراكات", "إنترنت واتصالات", "معدات", "مواصلات", "إعلانات", "أخرى"];
+export const EXPENSE_CATEGORIES = ["إيجار ومرافق", "برامج واشتراكات", "إنترنت واتصالات", "معدات", "مواصلات", "إعلانات", "مستقلون وموردون", "ضرائب ورسوم", "أخرى"]
+/** تصنيف المرتبات في التقارير؛ يُحسب من كشوف الرواتب ولا يُكتب يدويًا */
+export const SALARY_CATEGORY = "مرتبات";

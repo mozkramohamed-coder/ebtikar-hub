@@ -30,9 +30,9 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   );
 }
 
-export function Section({ title, hint, action, children, className = "", flush = false }: { title?: string; hint?: string; action?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
+export function Section({ title, hint, action, children, className = "", flush = false, id }: { title?: string; hint?: string; action?: ReactNode; children: ReactNode; className?: string; flush?: boolean; id?: string }) {
   return (
-    <section className={`card min-w-0 ${flush ? "overflow-hidden" : "p-4 md:p-5"} ${className}`}>
+    <section id={id} className={`card min-w-0 ${flush ? "overflow-hidden" : "p-4 md:p-5"} ${className}`}>
       {(title || action) && (
         <div className={`flex min-h-9 break-after-avoid items-center justify-between gap-3 ${flush ? "border-b border-line px-4 py-3 md:px-5" : "mb-4"}`}>
           <div className="min-w-0">
@@ -128,7 +128,7 @@ export function Empty({ icon: Icon, title, text, action }: { icon?: LucideIcon; 
       )}
       <p className="text-lg font-bold">{title}</p>
       {text && <p className="mt-1 max-w-sm text-sm leading-7 text-ink-2">{text}</p>}
-      {action && <div className="mt-5">{action}</div>}
+      {action && <div className="mt-5 max-w-full">{action}</div>}
     </div>
   );
 }

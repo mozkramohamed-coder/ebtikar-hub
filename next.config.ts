@@ -11,6 +11,14 @@ const securityHeaders = [
 const config: NextConfig = {
   poweredByHeader: false,
   experimental: { serverActions: { bodySizeLimit: "5mb" } },
+  async redirects() {
+    // روابط الإصدارات السابقة في الإشعارات والبريد
+    return [
+      { source: "/expenses", destination: "/money/expenses", permanent: false },
+      { source: "/money", has: [{ type: "query", key: "tab" }], destination: "/money/dues", permanent: false },
+      { source: "/money", has: [{ type: "query", key: "client" }], destination: "/money/dues", permanent: false },
+    ];
+  },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },

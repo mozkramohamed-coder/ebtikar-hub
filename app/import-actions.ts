@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { getData, requireUser } from "@/lib/data";
-import { pairTasks, parseBackup, type ClientExtra } from "@/lib/backup";
+import { balancesReady } from "@/lib/accounts";
+import { pairTasks, parseBackup, staffLabels, type ClientExtra } from "@/lib/backup";
 import { cairoToIso, toCairoDate } from "@/lib/format";
 import { count } from "@/lib/plural";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -23,7 +24,7 @@ async function inBatches<T>(rows: T[], run: (r: T) => PromiseLike<{ error: unkno
 /**
  * يستورد ملف النسخة الاحتياطية (xlsx). آمن للتكرار: لا يكرر عميلًا بنفس الاسم،
  * ولا مهمة بنفس العميل والعنوان والتاريخ، ولا دفعة بنفس العميل والتاريخ والمبلغ.
- * يكمل الخانات الفارغة في بيانات العميل الموجود ولا يستبدل شيئًا كتبته.
+ * ولا مرتبًا لموظف عن شهر صُرف فيه. ويكمل الخانات الفارغة في بيانات العميل الموجود ولا يستبدل شيئًا كتبته.
  * ومع خيار update تأخذ المهام الموجودة حالتها وسعرها من الملف.
  */
 export async function importBackup(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -38,12 +39,12 @@ export async function importBackup(_: ActionState, fd: FormData): Promise<Action
   } catch {
     return { errors: { file: "تعذّرت قراءة الملف. تأكد أنه ملف إكسل سليم." } };
   }
-  const total = data.clients.length + data.tasks.length + data.payments.length + data.packages.length + data.expenses.length + data.appointments.length;
+  const total = data.clients.length + data.tasks.length + data.payments.length + data.packages.length + data.expenses.length + data.staff.length + data.moves.length + data.appointments.length;
   if (!total) return { errors: { file: "لم نجد بيانات بالصيغة المتوقعة. استخدم ملف النسخة الاحتياطية المصدَّر من التطبيق (الجديد أو القديم)." } };
 
   const update = fd.get("update") === "1";
   const [{ sb, user }, d] = await Promise.all([requireUser(), getData()]);
-  const counts = { clients: 0, tasks: 0, payments: 0, packages: 0, expenses: 0, appointments: 0 };
+  const counts = { clients: 0, tasks: 0, payments: 0, packages: 0, expenses: 0, staff: 0, payslips: 0, entries: 0, moves: 0, appointments: 0 };
   let changed = 0;
 
   // العملاء (كل الأسماء المذكورة في أي ورقة)
@@ -130,11 +131,43 @@ export async function importBackup(_: ActionState, fd: FormData): Promise<Action
   }
 
   // المصروفات
-  const eSeen = new Set(d.expenses.map((e) => `${e.title}|${e.spent_at}|${Number(e.amount)}`));
-  const ex = data.expenses.filter((e) => !eSeen.has(`${e.title}|${e.date}|${e.amount}`));
+  const eSeen = new Set([...d.expenses, ...d.bills].map((e) => `${e.title}|${e.spent_at}|${Number(e.amount)}`));
+  // قبل تشغيل 006_accounting.sql لا مكان للفاتورة غير المدفوعة، وإدخالها كمصروف يفسد الحساب
+  const ex = data.expenses.filter((e) => !eSeen.has(`${e.title}|${e.date}|${e.amount}`) && (d.acc || e.paid));
   if (ex.length) {
-    const { error } = await sb.from("expenses").insert(ex.map((e) => ({ title: e.title, category: e.category, monthly: e.monthly, amount: e.amount, spent_at: e.date })));
+    const { error } = await sb.from("expenses").insert(ex.map((e) => ({ title: e.title, category: e.category, monthly: e.monthly, amount: e.amount, spent_at: e.date, ...(d.acc && { method: e.method, paid: e.paid }) })));
     if (!error) counts.expenses = ex.length;
+  }
+
+  // المرتبات والسلف والخزنة
+  if (d.acc) {
+    const staffId = new Map([...staffLabels(d.staff)].map(([id, label]) => [label, id]));
+    const member = new Map((d.team ?? []).filter((m) => !d.staff.some((s) => s.member_id === m.id)).map((m) => [m.name.trim(), m.id]));
+    const people = [...new Map(data.staff.map((s) => [s.name, s])).values()].filter((s) => !staffId.has(s.name));
+    if (people.length) {
+      const { data: ins, error } = await sb
+        .from("staff")
+        .insert(people.map((s) => ({ name: s.name, title: s.title, salary: s.salary, active: s.active, member_id: member.get(s.name) ?? null, started_on: s.started_on ?? d.today })))
+        .select("id, name");
+      if (!error) counts.staff = people.length;
+      for (const s of ins ?? []) staffId.set(s.name, s.id);
+    }
+    const sid = (n: string) => staffId.get(n);
+    // السلف قبل الرواتب: إن تعذّرت السلف لا تُسجَّل رواتب خُصمت منها سلف غير موجودة
+    const enSeen = new Set(d.entries.map((e) => `${e.staff_id}|${e.kind}|${e.on_date}|${e.month}|${e.amount}`));
+    const en = data.entries.filter((e) => sid(e.staff) && !enSeen.has(`${sid(e.staff)}|${e.kind}|${e.on_date}|${e.month}|${e.amount}`));
+    const entered = !en.length || !(await sb.from("staff_entries").insert(en.map(({ staff, ...e }) => ({ ...e, staff_id: sid(staff) })))).error;
+    if (entered) {
+      counts.entries = en.length;
+      const slSeen = new Set(d.payslips.map((p) => `${p.staff_id}|${p.month}`));
+      const sl = [...new Map(data.payslips.map((p) => [`${sid(p.staff)}|${p.month}`, p])).entries()].filter(([k, p]) => sid(p.staff) && !slSeen.has(k)).map(([, p]) => p);
+      if (sl.length && !(await sb.from("payslips").insert(sl.map(({ staff, ...p }) => ({ ...p, staff_id: sid(staff) })))).error) counts.payslips = sl.length;
+    }
+    // تصحيح الأرصدة فرق محسوب على حركات الملف، فلا يُضاف فوق أرصدة ضُبطت هنا
+    const ready = balancesReady(d.moves);
+    const mvSeen = new Set(d.moves.map((m) => `${m.kind}|${m.moved_at}|${m.amount}|${m.method}|${m.to_method ?? ""}`));
+    const mv = data.moves.filter((m) => !(ready && m.kind === "adjust") && !mvSeen.has(`${m.kind}|${m.date}|${m.amount}|${m.method}|${m.to_method ?? ""}`));
+    if (mv.length && !(await sb.from("cash_moves").insert(mv.map(({ date, ...m }) => ({ ...m, moved_at: date })))).error) counts.moves = mv.length;
   }
 
   // المواعيد
@@ -159,9 +192,9 @@ export async function importBackup(_: ActionState, fd: FormData): Promise<Action
 
   revalidatePath("/", "layout");
   const added = Object.values(counts).reduce((a, b) => a + b, 0) + strategies;
-  const nouns = { clients: "client", tasks: "task", payments: "payment", packages: "package", expenses: "expense", appointments: "appointment" } as const;
+  const nouns = { clients: "client", tasks: "task", payments: "payment", packages: "package", expenses: "expense", payslips: "salary", entries: "entry", moves: "move", appointments: "appointment" } as const;
   const parts = [
-    added && `أُضيف: ${[...(Object.keys(nouns) as (keyof typeof nouns)[]).filter((k) => counts[k]).map((k) => count(counts[k], nouns[k])), strategies && `استراتيجيات ${count(strategies, "client")}`].filter(Boolean).join("، ")}.`,
+    added && `أُضيف: ${[...(Object.keys(nouns) as (keyof typeof nouns)[]).filter((k) => counts[k]).map((k) => count(counts[k], nouns[k])), counts.staff && `مرتبات ${count(counts.staff, "member")}`, strategies && `استراتيجيات ${count(strategies, "client")}`].filter(Boolean).join("، ")}.`,
     changed && `حُدّثت من الملف: ${count(changed, "task")}.`,
     filled && `اكتملت بيانات ${count(filled, "client")}.`,
     data.warnings.length && `ملاحظات: ${data.warnings.slice(0, 3).join(" ")}`,

@@ -1,10 +1,10 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { notify } from "@/lib/notify";
 import { z } from "zod";
 import { getData, requireUser } from "@/lib/data";
+import { idOf, refresh, save, type ActionState } from "@/lib/save";
 import { dueSubscriptions, missingFixed, subscriptionName } from "@/lib/recurring";
 import { clientLedger, PKG_PREFIX } from "@/lib/balance";
 import { cairoToIso, money } from "@/lib/format";
@@ -13,65 +13,17 @@ import {
   CLIENT_EXTRA,
   clientSchema,
   expenseSchema,
-  fieldErrors,
-  formObject,
   packageSchema,
   paymentSchema,
   profileSchema,
   taskFormSchema,
-  type FieldErrors,
 } from "@/lib/validation";
 import { dropLogo, storeLogo } from "@/lib/client-files";
 import { strategyKey } from "@/lib/strategy";
 import { assignTask, notifyApproved, purgeTaskFiles } from "@/lib/team";
 import type { TaskStatus } from "@/lib/types";
 
-export interface ActionState {
-  ok?: boolean;
-  message?: string;
-  errors?: FieldErrors;
-  /** القيم المرسلة؛ تُعاد للنموذج عند الخطأ حتى لا يضيع ما كتبه المستخدم */
-  values?: Record<string, string>;
-  /** يتغير مع كل نجاح ليعيد النموذج ضبط نفسه */
-  stamp?: number;
-  /** معرّف الصف المضاف، لزر «تراجع» */
-  id?: string;
-}
-
-const DB_ERRORS: Record<string, string> = {
-  client_not_found: "العميل غير موجود أو حُذف.",
-  package_not_found: "الباقة غير موجودة أو حُذفت.",
-  task_not_found: "المهمة غير موجودة أو حُذفت.",
-};
-
-function dbError(message: string): ActionState {
-  const key = Object.keys(DB_ERRORS).find((k) => message.includes(k));
-  return { ok: false, message: key ? DB_ERRORS[key] : "تعذّر الحفظ. تحقق من اتصالك وحاول مرة أخرى." };
-}
-
-function refresh() {
-  revalidatePath("/", "layout");
-}
-
-const idOf = (fd: FormData) => {
-  const v = fd.get("id");
-  return typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v) ? v : null;
-};
-
-async function save<S extends z.ZodTypeAny>(
-  schema: S,
-  fd: FormData,
-  run: (data: z.output<S>, id: string | null) => PromiseLike<{ error: { message: string; show?: boolean } | null; data?: unknown }>,
-  okMessage: string,
-): Promise<ActionState> {
-  const values = formObject(fd);
-  const parsed = schema.safeParse(values);
-  if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values, message: "راجع الحقول المحددة باللون الأحمر." };
-  const { error, data } = await run(parsed.data, idOf(fd));
-  if (error) return { ...(error.show ? { ok: false, message: error.message } : dbError(error.message)), values };
-  refresh();
-  return { ok: true, message: okMessage, stamp: Date.now(), id: (data as { id?: string } | null | undefined)?.id };
-}
+export type { ActionState };
 
 // ---------- العملاء ----------
 export async function saveClient(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -289,8 +241,12 @@ export async function saveExpense(_: ActionState, fd: FormData): Promise<ActionS
   return save(
     expenseSchema,
     fd,
-    (d, id) => (id ? sb.from("expenses").update(d).eq("id", id) : sb.from("expenses").insert(d)),
-    "تم حفظ المصروف.",
+    ({ method, unpaid, ...d }, id) => {
+      // طريقة الدفع وحالته من 006_accounting.sql؛ لا تظهران في النموذج قبل تشغيله
+      const row = { ...d, ...(method && { method, paid: !unpaid }) };
+      return id ? sb.from("expenses").update(row).eq("id", id) : sb.from("expenses").insert(row).select("id").single();
+    },
+    fd.get("unpaid") === "on" ? "تم حفظ الفاتورة." : "تم حفظ المصروف.",
   );
 }
 
@@ -298,7 +254,7 @@ export async function saveExpense(_: ActionState, fd: FormData): Promise<ActionS
 export async function repeatFixedExpenses(): Promise<{ error?: string; ids: string[] }> {
   const { sb } = await requireUser();
   const d = await getData();
-  const rows = missingFixed(d.expenses, d.today);
+  const rows = missingFixed([...d.expenses, ...d.bills], d.today);
   if (!rows.length) return { ids: [], error: "مصروفات هذا الشهر الثابتة مسجلة بالفعل." };
   const { data, error } = await sb.from("expenses").insert(rows).select("id");
   refresh();

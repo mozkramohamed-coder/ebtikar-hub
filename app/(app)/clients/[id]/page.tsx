@@ -169,7 +169,7 @@ export default async function ClientPage({ params, searchParams }: P) {
                 </ul>
                 {pays.length > 8 && (
                   <div className="border-t border-line p-3 text-center">
-                    <Link href={`/money?tab=payments&client=${id}`} className="btn btn-secondary btn-sm">
+                    <Link href={`/money/dues?tab=payments&client=${id}`} className="btn btn-secondary btn-sm">
                       كل الدفعات ({fmtNum(pays.length)})
                     </Link>
                   </div>

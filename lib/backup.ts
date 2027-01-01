@@ -3,8 +3,11 @@ import ExcelJS from "exceljs";
 import { MAX_SECTION_BODY, MAX_SECTION_TITLE, MAX_SECTIONS, type StrategySection } from "./strategy";
 import { normDigits, normPhone, toLatinDigits } from "./validation";
 import { normUrl } from "./work";
+import { netOf } from "./accounts";
+import { validDate, validMonth } from "./format";
+import { ENTRY_LABELS, MOVE_LABELS } from "./constants";
+import type { EntryKind, Method, MoveKind } from "./types";
 
-/** أسماء الأوراق والأعمدة في ملف النسخة الاحتياطية (نفس صيغة النسخة القديمة) */
 /**
  * أوراق ملف النسخة الاحتياطية. التصدير بالأسماء الجديدة، والاستيراد يقبل أيضًا
  * أسماء ملف النسخة القديمة (aliases) لأن الأعمدة بنفس الترتيب.
@@ -14,8 +17,12 @@ export const SHEETS = {
   tasks: { name: "المهام", aliases: ["الشغل"], headers: ["التاريخ", "العميل", "المهمة", "النوع", "الحالة", "الساعات", "السعر"] },
   payments: { name: "الدفعات", aliases: ["الفلوس"], headers: ["التاريخ", "العميل", "الطريقة", "المبلغ", "ملاحظة"] },
   packages: { name: "الباقات", aliases: ["الباكدجات"], headers: ["التاريخ", "العميل", "الباقة", "السعر"] },
-  expenses: { name: "المصروفات", aliases: ["المصاريف"], headers: ["التاريخ", "المصروف", "التصنيف", "شهري؟", "المبلغ"] },
+  expenses: { name: "المصروفات", aliases: ["المصاريف"], headers: ["التاريخ", "المصروف", "التصنيف", "شهري؟", "المبلغ", "الطريقة", "الحالة"] },
   appointments: { name: "المواعيد", aliases: [], headers: ["الموعد", "العميل", "العنوان"] },
+  staff: { name: "المرتبات", aliases: [], headers: ["الموظف", "الوظيفة", "الراتب", "بداية العمل", "الحالة"] },
+  payslips: { name: "المرتبات المصروفة", aliases: [], headers: ["الموظف", "عن شهر", "الراتب", "مكافآت", "خصومات", "من السلف", "تاريخ الصرف", "الطريقة", "ملاحظة"] },
+  entries: { name: "السلف والمكافآت", aliases: [], headers: ["الموظف", "النوع", "المبلغ", "في مرتب", "التاريخ", "الطريقة", "ملاحظة"] },
+  moves: { name: "حركات الخزنة", aliases: [], headers: ["التاريخ", "النوع", "المبلغ", "المكان", "إلى", "البيان"] },
   strategies: { name: "الاستراتيجيات", aliases: [], headers: ["العميل", "القسم", "النص"] },
 } as const satisfies Record<string, { name: string; aliases: string[]; headers: string[] }>;
 
@@ -31,7 +38,8 @@ export const STATUS_IN: Record<string, "todo" | "doing" | "review" | "done"> = {
   "تم التسليم": "done",
 };
 export const TYPE_IN: Record<string, string> = { تصميم: "design", تصوير: "photo", مونتاج: "video", ويب: "web", مواقع: "web", أخرى: "other" };
-export const METHOD_IN: Record<string, "cash" | "vodafone" | "instapay" | "bank"> = {
+export const STOPPED = "متوقف";
+export const METHOD_IN: Record<string, Method> = {
   كاش: "cash",
   نقدًا: "cash",
   نقدا: "cash",
@@ -41,6 +49,24 @@ export const METHOD_IN: Record<string, "cash" | "vodafone" | "instapay" | "bank"
   بنك: "bank",
   "تحويل بنكي": "bank",
 };
+
+/** مفاتيح أنواع الحركات من أسمائها المكتوبة في الملف */
+const keyOf = <K extends string>(labels: Record<K, string>, v: string) => (Object.keys(labels) as K[]).find((k) => labels[k] === v);
+export const UNPAID = "لم يُدفع";
+
+/** اسم مميز لكل موظف في الملف: من تشابهت أسماؤهم يأخذون رقمًا حتى لا تختلط مرتباتهم */
+export function staffLabels(staff: { id: string; name: string }[]): Map<string, string> {
+  const used = new Set<string>();
+  const out = new Map<string, string>();
+  for (const s of [...staff].sort((a, b) => a.id.localeCompare(b.id))) {
+    const base = s.name.trim();
+    let label = base;
+    for (let i = 2; used.has(label); i++) label = `${base} (${i})`;
+    used.add(label);
+    out.set(s.id, label);
+  }
+  return out;
+}
 
 type Cell = ExcelJS.CellValue;
 
@@ -62,15 +88,30 @@ const num = (v: Cell): number => {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
 };
 
+/** مبلغ قد يكون سالبًا (تصحيح رصيد) */
+const signed = (v: Cell): number => {
+  const n = Number(normDigits(str(v)).replace("−", "-"));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+};
+
 /** تاريخ YYYY-MM-DD من خلية (تاريخ إكسل أو نص) */
 const day = (v: Cell): string | null => {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   const s = toLatinDigits(str(v)).trim().replace(/\//g, "-");
   const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
-  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  if (m) {
+    const d = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+    return validDate(d) ? d : null;
+  }
   const n = Number(s);
   if (Number.isFinite(n) && n > 20000 && n < 80000) return new Date(Math.round((n - 25569) * 86400000)).toISOString().slice(0, 10);
   return null;
+};
+
+/** «2026-12» من خلية الشهر */
+const monthCell = (v: Cell): string | null => {
+  const m = v instanceof Date ? v.toISOString().slice(0, 7) : toLatinDigits(str(v)).slice(0, 7);
+  return validMonth(m) ? m : null;
 };
 
 /** تفاصيل العميل من 005_clients_strategy.sql. غير الموجود في الملف لا يُذكر هنا */
@@ -108,9 +149,13 @@ function clientExtra(head: string[], r: Cell[]): ClientExtra {
 export interface ParsedBackup {
   clients: { name: string; phone: string | null; field: string | null; monthly: boolean; notes: string | null; extra: ClientExtra }[];
   tasks: { date: string | null; client: string; title: string; type: string; status: "todo" | "doing" | "review" | "done"; hours: number; price: number }[];
-  payments: { date: string; client: string; method: "cash" | "vodafone" | "instapay" | "bank"; amount: number; note: string | null }[];
+  payments: { date: string; client: string; method: Method; amount: number; note: string | null }[];
   packages: { date: string | null; client: string; name: string; price: number }[];
-  expenses: { date: string; title: string; category: string | null; monthly: boolean; amount: number }[];
+  expenses: { date: string; title: string; category: string | null; monthly: boolean; amount: number; method: Method; paid: boolean }[];
+  staff: { name: string; title: string | null; salary: number; started_on: string | null; active: boolean }[];
+  payslips: { staff: string; month: string; base: number; bonus: number; deduction: number; advance: number; paid_at: string; method: Method; note: string | null }[];
+  entries: { staff: string; kind: EntryKind; amount: number; month: string; on_date: string; method: Method; note: string | null }[];
+  moves: { date: string; kind: MoveKind; amount: number; method: Method; to_method: Method | null; title: string | null }[];
   appointments: { at: string; client: string; title: string }[];
   strategies: Map<string, StrategySection[]>;
   warnings: string[];
@@ -134,7 +179,7 @@ export async function parseBackup(buf: ArrayBuffer): Promise<ParsedBackup> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf);
   const warnings: string[] = [];
-  const out: ParsedBackup = { clients: [], tasks: [], payments: [], packages: [], expenses: [], appointments: [], strategies: new Map(), warnings };
+  const out: ParsedBackup = { clients: [], tasks: [], payments: [], packages: [], expenses: [], staff: [], payslips: [], entries: [], moves: [], appointments: [], strategies: new Map(), warnings };
 
   const people = rowsOf(wb, "clients", "الاسم");
   for (const r of people) {
@@ -164,12 +209,32 @@ export async function parseBackup(buf: ArrayBuffer): Promise<ParsedBackup> {
     if (!name || !client) continue;
     out.packages.push({ date: day(r[0]), client, name, price: num(r[3]) });
   }
-  for (const r of rowsOf(wb, "expenses", "التاريخ")) {
+  const spent = rowsOf(wb, "expenses", "التاريخ");
+  for (const r of spent) {
     const date = day(r[0]);
     const title = str(r[1]).slice(0, 120);
     const amount = num(r[4]);
     if (!date || !title || amount <= 0) continue;
-    out.expenses.push({ date, title, category: str(r[2]).slice(0, 60) || null, monthly: !!str(r[3]), amount });
+    // الطريقة والحالة ليستا في الملفات الأقدم: تُقرآن بالاسم، وبدونهما فالمصروف مدفوع نقدًا
+    const at = (h: string) => str(r[(spent.head ?? []).indexOf(h)]);
+    out.expenses.push({ date, title, category: str(r[2]).slice(0, 60) || null, monthly: !!str(r[3]), amount, method: METHOD_IN[at("الطريقة")] ?? "cash", paid: at("الحالة") !== UNPAID });
+  }
+  for (const r of rowsOf(wb, "staff", "الموظف")) {
+    const name = str(r[0]).slice(0, 80);
+    if (name) out.staff.push({ name, title: str(r[1]).slice(0, 80) || null, salary: num(r[2]), started_on: day(r[3]), active: str(r[4]) !== STOPPED });
+  }
+  for (const r of rowsOf(wb, "payslips", "الموظف")) {
+    const p = { staff: str(r[0]).slice(0, 80), month: monthCell(r[1]), base: num(r[2]), bonus: num(r[3]), deduction: num(r[4]), advance: num(r[5]), paid_at: day(r[6]), method: METHOD_IN[str(r[7])] ?? "cash", note: str(r[8]).slice(0, 500) || null };
+    if (p.staff && p.month && p.paid_at && netOf(p) >= 0) out.payslips.push(p as ParsedBackup["payslips"][number]);
+  }
+  for (const r of rowsOf(wb, "entries", "الموظف")) {
+    const e = { staff: str(r[0]).slice(0, 80), kind: keyOf(ENTRY_LABELS, str(r[1])), amount: num(r[2]), month: monthCell(r[3]), on_date: day(r[4]), method: METHOD_IN[str(r[5])] ?? "cash", note: str(r[6]).slice(0, 500) || null };
+    if (e.staff && e.kind && e.month && e.on_date && e.amount > 0) out.entries.push(e as ParsedBackup["entries"][number]);
+  }
+  for (const r of rowsOf(wb, "moves", "التاريخ")) {
+    const m = { date: day(r[0]), kind: keyOf(MOVE_LABELS, str(r[1])), amount: signed(r[2]), method: METHOD_IN[str(r[3])] ?? "cash", to_method: METHOD_IN[str(r[4])] ?? null, title: str(r[5]).slice(0, 120) || null };
+    const ok = m.date && m.kind && (m.kind === "adjust" || m.amount > 0) && (m.kind === "transfer") === !!m.to_method && m.to_method !== m.method;
+    if (ok) out.moves.push(m as ParsedBackup["moves"][number]);
   }
   for (const r of rowsOf(wb, "appointments", ["الموعد", "الميعاد"])) {
     const raw = r[0];

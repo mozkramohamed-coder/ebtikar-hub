@@ -42,7 +42,9 @@ export async function GET(req: Request) {
     summary.push([{ v: "المالية", style: "header" }, { v: "", style: "header" }]);
     summary.push(kv("المحصّل في الفترة", r.money.collected));
     if (!clientName) {
-      summary.push(kv("المصروفات في الفترة", r.money.expenses));
+      if (r.money.other) summary.push(kv("دخل آخر من غير العملاء", r.money.other));
+      summary.push(kv("المصروفات في الفترة", r.money.expenses - r.money.salaries));
+      if (r.money.salaries) summary.push(kv("المرتبات والسلف في الفترة", r.money.salaries));
       summary.push(kv("صافي الربح", r.money.net));
     }
     if (r.previous) summary.push(kv(`المحصّل للمقارنة (${r.previous.note})`, r.previous.collected));
@@ -82,6 +84,11 @@ export async function GET(req: Request) {
       summary.push([{ v: "المحصّل حسب طريقة الدفع", style: "header" }, { v: "", style: "header" }]);
       for (const x of r.byMethod) summary.push(kv(METHOD_LABELS[x.method], x.value));
     }
+    if (r.byCategory.length) {
+      summary.push([]);
+      summary.push([{ v: "المصروفات حسب التصنيف", style: "header" }, { v: "", style: "header" }]);
+      for (const x of r.byCategory) summary.push(kv(x.label, x.value));
+    }
   }
   if (showWork && r.byType.length) {
     summary.push([]);
@@ -106,7 +113,8 @@ export async function GET(req: Request) {
           ...(clientName
             ? []
             : ([
-                { header: "المصروفات", width: 15, kind: "money", sum: true, value: (m: MonthRow) => m.expenses },
+                { header: "دخل آخر", width: 15, kind: "money", sum: true, value: (m: MonthRow) => m.other },
+                { header: "المصروفات والمرتبات", width: 19, kind: "money", sum: true, value: (m: MonthRow) => m.expenses },
                 { header: "الصافي", width: 15, kind: "money", sum: true, value: (m: MonthRow) => m.net },
               ] as const)),
         ],
@@ -213,6 +221,7 @@ export async function GET(req: Request) {
           { header: "البند", width: 28, value: (x) => x.title },
           { header: "التصنيف", width: 20, value: (x) => x.category || "أخرى" },
           { header: "ثابت شهريًا", width: 12, value: (x) => (x.monthly ? "نعم" : "") },
+          { header: "الطريقة", width: 14, value: (x) => (x.method ? METHOD_LABELS[x.method] : "") },
           { header: "المبلغ", width: 14, kind: "money", sum: true, value: (x) => x.amount },
         ],
         r.periodExpenses,

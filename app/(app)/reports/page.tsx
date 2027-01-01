@@ -37,8 +37,10 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const rangeText = r.range.from || r.range.to ? `${r.range.from ? fmtDateFull(r.range.from) : "البداية"} – ${r.range.to ? fmtDateFull(r.range.to) : "اليوم"}` : "منذ البداية حتى اليوم";
   const title = client ? `تقرير ${client.name}` : "التقارير";
   const note = r.previous?.note ?? "في الفترة";
-  const empty = !r.monthly.some((m) => m.collected || m.delivered || m.newCount || m.expenses);
-  const chart = r.chart.map((m) => ({ label: m.label, full: m.fullLabel, partial: m.partial, values: { in: m.collected, out: m.expenses, work: m.delivered } }));
+  const empty = !r.monthly.some((m) => m.collected || m.delivered || m.newCount || m.expenses || m.other);
+  const chart = r.chart.map((m) => ({ label: m.label, full: m.fullLabel, partial: m.partial, values: { in: m.collected + m.other, out: m.expenses, work: m.delivered } }));
+  const showCosts = showMoney && !client && (r.byCategory.length > 0 || r.money.other > 0);
+  const hasOther = r.monthly.some((m) => m.other);
   const agingRows = [
     { label: "حتى ٣٠ يومًا", value: r.aging.d30 },
     { label: "٣١ – ٦٠ يومًا", value: r.aging.d60 },
@@ -115,7 +117,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
               {client ? (
                 <StatCard icon={PackageCheck} label="قيمة المسلَّم" value={<Amount n={r.work.deliveredValue} />} hint={r.previous ? <Delta now={r.work.deliveredValue} before={r.previous.delivered} note={note} /> : undefined} />
               ) : (
-                <StatCard icon={Receipt} tone="bad" label="المصروفات" value={<Amount n={r.money.expenses} />} hint={r.previous ? <Delta now={r.money.expenses} before={r.previous.expenses} goodUp={false} note={note} /> : undefined} />
+                <StatCard icon={Receipt} tone="bad" label={r.money.salaries ? "المصروفات والمرتبات" : "المصروفات"} value={<Amount n={r.money.expenses} />} hint={r.previous ? <Delta now={r.money.expenses} before={r.previous.expenses} goodUp={false} note={note} /> : undefined} />
               )}
               {client ? (
                 <StatCard icon={TrendingUp} tone="navy" label="متوسط التحصيل الشهري" value={<Amount n={r.average.collected} />} hint={r.average.bestMonth ? `الأعلى ${fmtMonth(r.average.bestMonth.month)}` : undefined} />
@@ -125,7 +127,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
                   tone="navy"
                   label="صافي الربح"
                   value={<Amount n={r.money.net} />}
-                  hint={r.previous ? <Delta now={r.money.net} before={r.previous.collected - r.previous.expenses} note={note} /> : r.money.collected > 0 ? `${fmtNum((r.money.net / r.money.collected) * 100)}٪ من المحصَّل` : undefined}
+                  hint={r.previous ? <Delta now={r.money.net} before={r.previous.collected + r.previous.other - r.previous.expenses} note={note} /> : r.money.collected > 0 ? `${fmtNum((r.money.net / r.money.collected) * 100)}٪ من المحصَّل` : undefined}
                 />
               )}
               <StatCard icon={Wallet} tone={r.aging.total > 0 ? "warn" : "ok"} label="المستحق الآن" value={<Amount n={r.aging.total} />} hint={r.work.deliveredUnpaid > 0 ? `منه ${fmtNum(r.work.deliveredUnpaid)} عن عمل سُلّم` : "لا شيء متأخر السداد"} />
@@ -144,7 +146,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             </Stats>
           )}
 
-          <Section title={!showMoney ? "قيمة المسلَّم شهرًا بشهر" : client ? "التحصيل شهرًا بشهر" : "الدخل والمصروفات شهرًا بشهر"} hint={r.chart.some((m) => m.partial) ? "الشهر الجاري بلون أفتح لأنه لم ينتهِ." : undefined}>
+          <Section title={!showMoney ? "قيمة المسلَّم شهرًا بشهر" : client ? "التحصيل شهرًا بشهر" : "الدخل والخرج شهرًا بشهر"} hint={r.chart.some((m) => m.partial) ? "الشهر الجاري بلون أفتح لأنه لم ينتهِ." : undefined}>
             <ColumnChart
               data={chart}
               series={
@@ -153,14 +155,14 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
                   : client
                     ? [{ key: "in", label: "المحصَّل", color: C_IN }]
                     : [
-                        { key: "in", label: "المحصَّل", color: C_IN },
-                        { key: "out", label: "المصروفات", color: C_OUT },
+                        { key: "in", label: "الدخل", color: C_IN },
+                        { key: "out", label: d.staff.length ? "المصروفات والمرتبات" : "المصروفات", color: C_OUT },
                       ]
               }
             />
           </Section>
 
-          <div className="grid gap-5 md:grid-cols-[repeat(auto-fit,minmax(300px,1fr))] md:gap-6 print:grid-cols-3 print:gap-3">
+          <div className={`grid gap-5 md:gap-6 print:grid-cols-3 print:gap-3 ${showCosts && showWork ? "md:grid-cols-2" : "md:grid-cols-[repeat(auto-fit,minmax(300px,1fr))]"}`}>
             {showMoney && (
               <Section title="أعمار المستحقات" hint="المبالغ غير المدفوعة الآن، حسب المدة منذ التسليم.">
                 {agingRows.length ? <HBars rows={agingRows} color={C_OUT} /> : <p className="py-4 text-sm text-ink-3">لا مستحقات. كل شيء مدفوع.</p>}
@@ -178,6 +180,11 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             {showMoney && (
               <Section title="التحصيل حسب طريقة الدفع">{r.byMethod.length ? <HBars rows={r.byMethod.map((x) => ({ label: METHOD_LABELS[x.method], value: x.value }))} /> : <p className="py-4 text-sm text-ink-3">لا دفعات في هذه الفترة.</p>}</Section>
             )}
+            {showCosts && (
+              <Section title="أين ذهب المال؟" hint={r.money.other > 0 ? `ودخل آخر من غير العملاء: ${money(r.money.other)}` : "المصروفات والمرتبات حسب التصنيف."}>
+                {r.byCategory.length ? <HBars rows={r.byCategory} color={C_OUT} /> : <p className="py-4 text-sm text-ink-3">لا مصروفات في هذه الفترة.</p>}
+              </Section>
+            )}
           </div>
 
           {r.monthly.length > 1 && (
@@ -189,8 +196,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
                       <th className="th">الشهر</th>
                       {showWork && <th className="th !text-end max-md:hidden print:table-cell">مهام سُلّمت</th>}
                       {showWork && <th className={`th !text-end print:table-cell ${showMoney ? "max-sm:hidden" : ""}`}>قيمة المسلَّم</th>}
-                      {showMoney && <th className="th !text-end">المحصَّل</th>}
-                      {showMoney && !client && <th className="th !text-end">المصروفات</th>}
+                      {showMoney && <th className="th !text-end">{hasOther ? "الدخل" : "المحصَّل"}</th>}
+                      {showMoney && !client && <th className="th !text-end">{d.staff.length ? "الخرج" : "المصروفات"}</th>}
                       {showMoney && !client && <th className="th !text-end">الصافي</th>}
                     </tr>
                   </thead>
@@ -203,7 +210,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
                         </td>
                         {showWork && <td className="td num text-end text-ink-2 max-md:hidden print:table-cell">{fmtNum(m.deliveredCount)}</td>}
                         {showWork && <td className={`td num text-end text-ink-2 print:table-cell ${showMoney ? "max-sm:hidden" : ""}`}>{fmtNum(m.delivered)}</td>}
-                        {showMoney && <td className="td num text-end">{fmtNum(m.collected)}</td>}
+                        {showMoney && <td className="td num text-end">{fmtNum(m.collected + m.other)}</td>}
                         {showMoney && !client && <td className="td num text-end text-ink-2">{fmtNum(m.expenses)}</td>}
                         {showMoney && !client && <td className={`td num text-end font-bold ${m.net < 0 ? "text-bad-ink" : ""}`}>{fmtNum(m.net)}</td>}
                       </tr>

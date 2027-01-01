@@ -3,8 +3,8 @@
 import { useState } from "react";
 import { deletePayment, savePayment } from "@/app/actions";
 import { ActionForm, Field, Input, Select, Submit, Textarea } from "../form";
-import { METHOD_LABELS } from "@/lib/constants";
 import { fmtNum } from "@/lib/format";
+import { MethodField } from "../method-field";
 import { toast } from "../toast";
 import { useApp } from "../app-context";
 import type { FormDefaults } from "../form-host";
@@ -80,16 +80,7 @@ export function PaymentForm({ payment, itemTitle, defaults, onDone }: { payment?
       <Field name="amount" label="المبلغ (ج.م)" required>
         <Input key={amount.n} name="amount" inputMode="decimal" defaultValue={amount.v} autoFocus={!!client} placeholder="٠" dir="ltr" className="field-input text-right text-lg font-bold" />
       </Field>
-      <Field name="method" label="طريقة الدفع" required>
-        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="طريقة الدفع">
-          {Object.entries(METHOD_LABELS).map(([k, v]) => (
-            <label key={k} className="option">
-              <input type="radio" name="method" value={k} defaultChecked={(payment?.method ?? "cash") === k} className="sr-only" />
-              {v}
-            </label>
-          ))}
-        </div>
-      </Field>
+      <MethodField value={payment?.method} />
       {(items.length > 0 || own) && (
         <Field name="target" label="مقابل" hint="«دفعة عامة» تُخصم من الأقدم أولًا.">
           <Select name="target" defaultValue={target} onChange={(e) => setTarget(e.target.value)}>

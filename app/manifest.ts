@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "منصة ابتكار",
     short_name: "ابتكار",
-    description: "إدارة العملاء والمهام والمالية في مكان واحد",
+    description: "إدارة العملاء والمهام والحسابات في مكان واحد",
     lang: "ar",
     dir: "rtl",
     start_url: "/?source=pwa",
@@ -21,6 +21,7 @@ export default function manifest(): MetadataRoute.Manifest {
     shortcuts: [
       { name: "مهمة جديدة", url: "/tasks?new=1" },
       { name: "تسجيل دفعة", url: "/money?new=1" },
+      { name: "تسجيل مصروف", url: "/money/expenses?new=1" },
     ],
   };
 }

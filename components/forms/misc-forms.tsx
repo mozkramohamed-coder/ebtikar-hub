@@ -1,6 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { saveAppointment, saveExpense, savePackage } from "@/app/actions";
+import { CheckCard } from "../check-card";
+import { MethodField } from "../method-field";
 import { ActionForm, Field, Input, Select, Submit, Textarea } from "../form";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { toast } from "../toast";
@@ -46,8 +49,9 @@ export function PackageForm({ pkg, defaultClient, onDone }: { pkg?: Package; def
   );
 }
 
-export function ExpenseForm({ expense, onDone }: { expense?: Expense; onDone?: () => void }) {
-  const { today } = useApp();
+export function ExpenseForm({ expense, pay, onDone }: { expense?: Expense; pay?: boolean; onDone?: () => void }) {
+  const { today, acc } = useApp();
+  const [unpaid, setUnpaid] = useState(expense?.paid === false && !pay);
   return (
     <ActionForm action={saveExpense} schema="expense" className="space-y-5" onSuccess={done(onDone)}>
       {expense && <input type="hidden" name="id" value={expense.id} />}
@@ -58,8 +62,8 @@ export function ExpenseForm({ expense, onDone }: { expense?: Expense; onDone?: (
         <Field name="amount" label="المبلغ (ج.م)" required>
           <Input name="amount" inputMode="decimal" defaultValue={expense ? String(expense.amount) : ""} dir="ltr" className="field-input text-right" />
         </Field>
-        <Field name="spent_at" label="التاريخ" required>
-          <Input name="spent_at" type="date" defaultValue={expense?.spent_at ?? today} />
+        <Field name="spent_at" label={unpaid ? "موعد الدفع" : "التاريخ"} required>
+          <Input name="spent_at" type="date" defaultValue={pay ? today : (expense?.spent_at ?? today)} />
         </Field>
       </div>
       <Field name="category" label="التصنيف">
@@ -70,14 +74,12 @@ export function ExpenseForm({ expense, onDone }: { expense?: Expense; onDone?: (
           ))}
         </datalist>
       </Field>
-      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line-2 p-3 transition hover:border-[color:var(--color-b-300)] has-checked:border-[color:var(--color-b-600)] has-checked:bg-b-50">
-        <input type="checkbox" name="monthly" defaultChecked={expense?.monthly} className="mt-1 size-4 accent-b-600" />
-        <span className="text-sm">
-          <b className="block">مصروف شهري ثابت</b>
-          <span className="text-[13px] text-ink-3">نذكّرك به أول كل شهر لتسجيله بضغطة واحدة.</span>
-        </span>
-      </label>
-      <Footer label={expense ? "حفظ التعديلات" : "إضافة المصروف"} />
+      {acc && (unpaid ? <input type="hidden" name="method" value={expense?.method ?? "cash"} /> : <MethodField value={expense?.method} />)}
+      <div className="space-y-2">
+        <CheckCard name="monthly" checked={expense?.monthly} title="مصروف شهري ثابت" text="نذكّرك به أول كل شهر لتسجيله بضغطة واحدة." />
+        {acc && !pay && <CheckCard name="unpaid" checked={unpaid} onChange={setUnpaid} title="لم أدفعه بعد" text="يبقى ضمن ما عليك، ولا يُحسب مصروفًا حتى تدفعه. نذكّرك في موعده." />}
+      </div>
+      <Footer label={pay ? "تسجيل الدفع" : expense ? "حفظ التعديلات" : unpaid ? "إضافة الفاتورة" : "إضافة المصروف"} />
     </ActionForm>
   );
 }

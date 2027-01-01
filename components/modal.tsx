@@ -92,6 +92,8 @@ interface ConfirmReq {
   text: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** primary: تأكيد خطوة عادية، لا حذف */
+  tone?: "danger" | "primary";
   /** يُنفَّذ والنافذة مفتوحة وعليها مؤشر انتظار */
   run?: () => Promise<unknown>;
 }
@@ -150,7 +152,7 @@ export function ConfirmHost() {
             </button>
             <button
               type="button"
-              className="btn btn-danger"
+              className={`btn ${r.tone === "primary" ? "btn-primary" : "btn-danger"}`}
               disabled={busy}
               onClick={async () => {
                 if (r.run) {

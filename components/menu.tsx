@@ -45,7 +45,8 @@ export function Menu({ label, items, className = "icon-btn", title, children, di
     place();
     focusAt(0);
     const hide = (e: Event) => {
-      if (!pop.current?.contains(e.target as Node)) pop.current?.hidePopover();
+      // resize يأتي من window وليس عنصرًا في الصفحة
+      if (!(e.target instanceof Node && pop.current?.contains(e.target))) pop.current?.hidePopover();
     };
     window.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);

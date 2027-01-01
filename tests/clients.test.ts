@@ -11,8 +11,8 @@ const sql = (f: string) => readFileSync(new URL(`../supabase/${f}`, import.meta.
 
 test("ملف التحديث الواحد يطابق الملفات الثلاثة، والمخطط الكامل يضم آخرها", () => {
   const all = sql("update.sql");
-  for (const f of ["003_fix_save.sql", "004_team.sql", "005_clients_strategy.sql"]) assert.ok(all.includes(sql(`migrations/${f}`)), f);
-  assert.ok(sql("schema.sql").endsWith(sql("migrations/005_clients_strategy.sql")));
+  for (const f of ["003_fix_save.sql", "004_team.sql", "005_clients_strategy.sql", "006_accounting.sql"]) assert.ok(all.includes(sql(`migrations/${f}`)), f);
+  assert.ok(sql("schema.sql").endsWith(sql("migrations/006_accounting.sql")));
 });
 
 test("الشعار: النوع من محتوى الملف لا من اسمه", () => {

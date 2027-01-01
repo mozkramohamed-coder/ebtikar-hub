@@ -1,9 +1,8 @@
 "use client";
 
 import { Images, Pencil, Plus } from "lucide-react";
-import { openForm, type FormDefaults, type FormKind, type FormReq } from "./form-host";
+import { openForm, type AddKind, type FormDefaults, type FormReq } from "./form-host";
 
-type AddKind = Exclude<FormKind, "assign" | "creds">;
 const LABELS: Record<AddKind, string> = {
   task: "مهمة جديدة",
   payment: "تسجيل دفعة",
@@ -13,13 +12,16 @@ const LABELS: Record<AddKind, string> = {
   appointment: "موعد جديد",
   member: "إضافة موظف",
   logos: "شعارات العملاء",
+  staff: "إضافة موظف",
+  entry: "سلفة أو مكافأة",
+  move: "حركة مال",
 };
 
 export function AddButton({ kind, label, className = "btn btn-primary", defaults, icon = true }: { kind: AddKind; label?: string; className?: string; defaults?: FormDefaults; icon?: boolean }) {
   const Icon = kind === "logos" ? Images : Plus;
   return (
-    <button type="button" className={className} onClick={() => openForm({ kind, defaults })}>
-      {icon && <Icon className="size-[18px]" aria-hidden />} {label ?? LABELS[kind]}
+    <button type="button" className={`max-w-full ${className}`} onClick={() => openForm({ kind, defaults })}>
+      {icon && <Icon className="size-[18px] shrink-0" aria-hidden />} <span className="truncate">{label ?? LABELS[kind]}</span>
     </button>
   );
 }

@@ -1,7 +1,10 @@
-import { Bell, Briefcase, LogOut, Shield } from "lucide-react";
+import { Banknote, Bell, Briefcase, LogOut, Shield } from "lucide-react";
 import { changePassword } from "@/app/(auth)/actions";
 import { requireUser } from "@/lib/data";
-import { businessName, myJob, requireEmployee } from "@/lib/employee";
+import { netOf } from "@/lib/accounts";
+import { METHOD_LABELS } from "@/lib/constants";
+import { businessName, myJob, mySalary, requireEmployee } from "@/lib/employee";
+import { fmtDate, fmtMonth, fmtNum, money } from "@/lib/format";
 import { ActionForm, Field, Submit } from "@/components/form";
 import { NotificationSettings } from "@/components/notification-settings";
 import { RichText } from "@/components/rich-text";
@@ -12,7 +15,7 @@ export const metadata = { title: "حسابي" };
 
 export default async function AccountPage() {
   const [me, { sb, user }] = await Promise.all([requireEmployee(), requireUser()]);
-  const [{ data: prefs }, biz, job] = await Promise.all([sb.from("profiles").select("notify_email, notify_push, daily_digest_hour").eq("id", user.id).maybeSingle(), businessName(me.ownerId), myJob()]);
+  const [{ data: prefs }, biz, job, pay] = await Promise.all([sb.from("profiles").select("notify_email, notify_push, daily_digest_hour").eq("id", user.id).maybeSingle(), businessName(me.ownerId), myJob(), mySalary()]);
   return (
     <>
       <PageHeader title="حسابي" />
@@ -34,6 +37,39 @@ export default async function AccountPage() {
               <Briefcase className="size-5 text-b-600" aria-hidden /> الوصف الوظيفي
             </h2>
             <RichText text={job.job_description} className="text-ink-2" />
+          </section>
+        )}
+        {pay && (
+          <section id="salary" className="card scroll-mt-20 p-4 sm:p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-lg font-bold">
+              <Banknote className="size-5 text-b-600" aria-hidden /> راتبي
+            </h2>
+            <dl className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl bg-page px-3.5 py-2.5">
+                <dt className="text-xs text-ink-3">الراتب الشهري</dt>
+                <dd className="num font-bold">{money(pay.salary)}</dd>
+              </div>
+              <div className="rounded-xl bg-page px-3.5 py-2.5">
+                <dt className="text-xs text-ink-3">سلف لم تُخصم بعد</dt>
+                <dd className="num font-bold">{money(pay.owed)}</dd>
+              </div>
+            </dl>
+            {pay.slips.length ? (
+              <ul className="mt-3 divide-y divide-line">
+                {pay.slips.map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-3 py-3">
+                    <span className="min-w-0">
+                      <span className="block font-semibold">{fmtMonth(p.month)}</span>
+                      <span className="block text-[13px] text-ink-3">{[`استلمته ${fmtDate(p.paid_at)}`, METHOD_LABELS[p.method]].join(" · ")}</span>
+                      {(p.bonus > 0 || p.deduction > 0 || p.advance > 0) && <span className="num block text-[13px] text-ink-3">{[`الراتب ${fmtNum(p.base, 2)}`, p.bonus > 0 && `مكافآت +${fmtNum(p.bonus, 2)}`, p.deduction > 0 && `خصومات −${fmtNum(p.deduction, 2)}`, p.advance > 0 && `سلف −${fmtNum(p.advance, 2)}`].filter(Boolean).join(" · ")}</span>}
+                    </span>
+                    <span className="num font-bold whitespace-nowrap">{money(netOf(p))}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-ink-3">يظهر هنا كل مرتب بعد صرفه.</p>
+            )}
           </section>
         )}
         <section id="notifications" className="card scroll-mt-20 p-4 sm:p-5">

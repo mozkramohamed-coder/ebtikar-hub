@@ -1,5 +1,6 @@
 import type { Data } from "./data";
 import { clientLedger, PKG_PREFIX } from "./balance";
+import { SALARY_CATEGORY } from "./constants";
 import { addDays, addMonths, diffDays, fmtMonth, fmtMonthShort, monthEnd, monthOf, shiftMonths, toCairoDate, validDate } from "./format";
 import type { Client, Method, Package, Payment, Task, TaskType } from "./types";
 
@@ -96,6 +97,8 @@ export interface MonthRow {
   deliveredCount: number;
   delivered: number;
   collected: number;
+  /** دخل من غير العملاء */
+  other: number;
   expenses: number;
   net: number;
   /** الشهر الحالي (لسه ماخلصش) */
@@ -140,14 +143,17 @@ export function buildReport(d: Data, params: ReportParams) {
   const periodPayments = payments.filter((x) => inRange(x.paid_at, range)).sort((a, b) => b.paid_at.localeCompare(a.paid_at));
 
   // المصروفات على مستوى العمل كله، فلا تُنسب لعميل بعينه
-  const expenses = p.type === "all" ? d.expenses : [];
+  const expenses = p.type === "all" ? d.costs : [];
+  const other = p.type === "all" ? d.moves.filter((m) => m.kind === "income") : [];
   const periodExpenses = expenses.filter((e) => inRange(e.spent_at, range));
   const spent = sum(periodExpenses.map((e) => e.amount));
   const collected = sum(periodPayments.map((x) => x.amount));
+  const otherIncome = sum(other.filter((m) => inRange(m.moved_at, range)).map((m) => m.amount));
   const previous = prevRange && {
     note: prevRange.note,
     collected: sum(payments.filter((x) => inRange(x.paid_at, prevRange)).map((x) => x.amount)),
     expenses: sum(expenses.filter((x) => inRange(x.spent_at, prevRange)).map((x) => x.amount)),
+    other: sum(other.filter((m) => inRange(m.moved_at, prevRange)).map((m) => m.amount)),
     delivered: sum(workItems.filter((w) => w.completed && inRange(w.completed, prevRange)).map((w) => w.price)),
   };
 
@@ -178,24 +184,26 @@ export function buildReport(d: Data, params: ReportParams) {
   const cur = monthOf(d.today);
   const monthStats = (m: string): MonthRow => {
     const inM = sum(payments.filter((x) => monthOf(x.paid_at) === m).map((x) => x.amount));
+    const otherM = sum(other.filter((x) => monthOf(x.moved_at) === m).map((x) => x.amount));
     const outM = sum(expenses.filter((x) => monthOf(x.spent_at) === m).map((x) => x.amount));
     return {
-    month: m,
-    label: fmtMonthShort(m),
-    fullLabel: fmtMonth(m),
-    newCount: tasks.filter((t) => monthOf(created(t)) === m).length,
-    newValue: sum(workItems.filter((w) => monthOf(w.created) === m).map((w) => w.price)),
-    deliveredCount: tasks.filter((t) => t.status === "done" && completed(t) && monthOf(completed(t)!) === m).length,
-    delivered: sum(workItems.filter((w) => w.completed && monthOf(w.completed) === m).map((w) => w.price)),
-    collected: inM,
-    expenses: outM,
-    net: sum([inM, -outM]),
-    partial: m === cur,
+      month: m,
+      label: fmtMonthShort(m),
+      fullLabel: fmtMonth(m),
+      newCount: tasks.filter((t) => monthOf(created(t)) === m).length,
+      newValue: sum(workItems.filter((w) => monthOf(w.created) === m).map((w) => w.price)),
+      deliveredCount: tasks.filter((t) => t.status === "done" && completed(t) && monthOf(completed(t)!) === m).length,
+      delivered: sum(workItems.filter((w) => w.completed && monthOf(w.completed) === m).map((w) => w.price)),
+      collected: inM,
+      expenses: outM,
+      other: otherM,
+      net: sum([inM, otherM, -outM]),
+      partial: m === cur,
     };
   };
 
   // شهور الفترة: من أول شهر فيه نشاط لحد الشهر الحالي (من غير شهور في المستقبل)
-  const activity = [...tasks.map((t) => monthOf(created(t))), ...packages.map((k) => monthOf(toCairoDate(k.created_at))), ...payments.map((x) => monthOf(x.paid_at)), ...expenses.map((x) => monthOf(x.spent_at))].sort();
+  const activity = [...tasks.map((t) => monthOf(created(t))), ...packages.map((k) => monthOf(toCairoDate(k.created_at))), ...payments.map((x) => monthOf(x.paid_at)), ...expenses.map((x) => monthOf(x.spent_at)), ...other.map((x) => monthOf(x.moved_at))].sort();
   const firstActive = activity[0] ?? cur;
   const startM = range.from && monthOf(range.from) > firstActive ? monthOf(range.from) : firstActive;
   const endM = range.to && monthOf(range.to) < cur ? monthOf(range.to) : cur;
@@ -229,6 +237,9 @@ export function buildReport(d: Data, params: ReportParams) {
       return { type, count: ws.length, value: sum(ws.map((w) => w.price)) };
     })
     .filter((x) => x.count > 0)
+    .sort((a, b) => b.value - a.value);
+  const byCategory = [...new Set(periodExpenses.map((e) => e.category || "أخرى"))]
+    .map((label) => ({ label, value: sum(periodExpenses.filter((e) => (e.category || "أخرى") === label).map((e) => e.amount)) }))
     .sort((a, b) => b.value - a.value);
   const byMethod = (["cash", "vodafone", "instapay", "bank"] as Method[])
     .map((method) => ({ method, value: sum(periodPayments.filter((x) => x.method === method).map((x) => x.amount)) }))
@@ -302,7 +313,9 @@ export function buildReport(d: Data, params: ReportParams) {
     money: {
       collected,
       expenses: spent,
-      net: sum([collected, -spent]),
+      other: otherIncome,
+      salaries: sum(periodExpenses.filter((e) => e.category === SALARY_CATEGORY).map((e) => e.amount)),
+      net: sum([collected, otherIncome, -spent]),
       totalWork,
       totalPaid,
       balance: Math.round((totalWork - totalPaid) * 100) / 100,
@@ -312,6 +325,7 @@ export function buildReport(d: Data, params: ReportParams) {
     average,
     byType,
     byMethod,
+    byCategory,
     rows,
     statement,
     clientTasks,

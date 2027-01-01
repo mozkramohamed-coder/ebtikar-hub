@@ -7,7 +7,8 @@ import { supabaseAdmin } from "./supabase/admin";
 import { REQUEST_COLS, type MemberRequest } from "./requests";
 import { hasStrategy, type Strategy } from "./strategy";
 import { DELIVERY_COLS, type Delivery } from "./work";
-import type { TaskStatus } from "./types";
+import { owedAdvances } from "./accounts";
+import type { Payslip, StaffEntry, TaskStatus } from "./types";
 
 /** الموظف الحالي، أو تحويل لغيره. الحساب الموقوف لا يرى شيئًا حتى لو كانت جلسته مفتوحة. */
 export const requireEmployee = cache(async () => {
@@ -133,4 +134,26 @@ export async function myRequests(limit: number): Promise<{ list: MemberRequest[]
   const me = await requireEmployee();
   const { data, error, count } = await supabaseAdmin().from("member_requests").select(REQUEST_COLS, { count: "exact" }).eq("member_id", me.id).order("created_at", { ascending: false }).limit(limit);
   return error ? null : { list: (data ?? []) as unknown as MemberRequest[], total: count ?? 0 };
+}
+
+export interface MySalary {
+  salary: number;
+  /** سلف لم تُخصم بعد */
+  owed: number;
+  slips: (Pick<Payslip, "id" | "month" | "base" | "bonus" | "deduction" | "advance" | "method" | "paid_at">)[];
+}
+/** راتب الموظف الحالي وحده، وفقط إن سمح صاحب النشاط بظهوره. غير ذلك null، ولا يُرسل للمتصفح أي رقم */
+export async function mySalary(): Promise<MySalary | null> {
+  const me = await requireEmployee();
+  const db = supabaseAdmin();
+  const { data: s } = await db.from("staff").select("id, salary").eq("member_id", me.id).eq("owner_id", me.ownerId).eq("show_slip", true).maybeSingle();
+  if (!s) return null;
+  const [p, e] = await Promise.all([
+    db.from("payslips").select("id, staff_id, month, base, bonus, deduction, advance, method, paid_at").eq("staff_id", s.id).order("month", { ascending: false }).limit(500),
+    db.from("staff_entries").select("staff_id, kind, amount").eq("staff_id", s.id).eq("kind", "advance").limit(1000),
+  ]);
+  if (p.error || e.error) return null;
+  const slips = (p.data ?? []).map((x) => ({ ...x, base: Number(x.base), bonus: Number(x.bonus), deduction: Number(x.deduction), advance: Number(x.advance) })) as Payslip[];
+  const entries = (e.data ?? []).map((x) => ({ ...x, amount: Number(x.amount) })) as StaffEntry[];
+  return { salary: Number(s.salary), owed: Math.max(0, owedAdvances(slips, entries).get(s.id) ?? 0), slips: slips.slice(0, 12) };
 }

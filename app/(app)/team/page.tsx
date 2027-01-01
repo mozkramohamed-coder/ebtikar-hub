@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { DatabaseZap, Inbox, UsersRound } from "lucide-react";
-import { getData, requireUser } from "@/lib/data";
+import { getData, requireUser, type Data } from "@/lib/data";
 import { fmtNum } from "@/lib/format";
 import { pageLimit } from "@/lib/page-limit";
 import { count } from "@/lib/plural";
@@ -10,6 +10,7 @@ import { LoadMore, Segmented } from "@/components/filters";
 import { AutoOpen } from "@/components/form-host";
 import { JobButton } from "@/components/job-button";
 import { MemberMenu } from "@/components/member-menu";
+import { RecordAdvance } from "@/components/money/actions";
 import { RequestCard } from "@/components/request-card";
 import { RequestDecide } from "@/components/request-decide";
 import { Avatar, Badge, Empty, PageHeader } from "@/components/ui";
@@ -67,7 +68,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
         </div>
       )}
       {showRequests ? (
-        <Requests pending={(waiting?.data ?? []) as unknown as Req[]} past={(past?.data ?? []) as unknown as Req[]} total={past?.count ?? 0} names={names} />
+        <Requests d={d} pending={(waiting?.data ?? []) as unknown as Req[]} past={(past?.data ?? []) as unknown as Req[]} total={past?.count ?? 0} names={names} />
       ) : d.team.length === 0 ? (
         <div className="card">
           <Empty icon={UsersRound} title="لا موظفين بعد" text="أنشئ حسابًا لكل موظف: يرى مهامه ومواعيدها، ويسلّم عمله منها، وتصلك إشعارات بكل تسليم." action={<AddButton kind="member" />} />
@@ -122,8 +123,11 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
 }
 
 type Req = MemberRequest & { member_id: string };
-function Requests({ pending, past, total, names }: { pending: Req[]; past: Req[]; total: number; names: Map<string, string> }) {
+function Requests({ d, pending, past, total, names }: { d: Data; pending: Req[]; past: Req[]; total: number; names: Map<string, string> }) {
   const who = (r: Req) => names.get(r.member_id) ?? "موظف";
+  // الموافقة وعد؛ والسلفة تدخل الحسابات حين يُسجَّل صرفها
+  const paid = new Set(d.entries.map((e) => e.request_id));
+  const staffOf = new Map(d.staff.map((s) => [s.member_id, s.id]));
   if (!pending.length && !past.length)
     return (
       <div className="card">
@@ -145,7 +149,9 @@ function Requests({ pending, past, total, names }: { pending: Req[]; past: Req[]
         <>
           <h2 className="pt-2 text-lg font-bold">الطلبات السابقة</h2>
           {past.map((r) => (
-            <RequestCard key={r.id} r={r} who={who(r)} />
+            <RequestCard key={r.id} r={r} who={who(r)}>
+              {d.acc && r.type === "advance" && r.status === "approved" && names.has(r.member_id) && !paid.has(r.id) && <RecordAdvance request={r.id} member={r.member_id} staff={staffOf.get(r.member_id) ?? null} amount={r.amount && Number(r.amount)} />}
+            </RequestCard>
           ))}
           {total > past.length && (
             <div className="card">

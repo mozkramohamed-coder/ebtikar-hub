@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { validDate } from "./format";
+import { todayCairo, validDate } from "./format";
 import { REQUEST_TYPES, type RequestType } from "./requests";
 import { normUrl } from "./work";
 
@@ -64,6 +64,13 @@ const amount = (label: string, { min = 0, max = 10_000_000, required = true } = 
     .refine((n) => n >= min, min > 0 ? `${label} يجب أن يكون أكبر من صفر` : `${label} لا يمكن أن يكون سالبًا`)
     .refine((n) => n <= max, `${label} أكبر من المسموح`);
 
+const METHOD = z.enum(["cash", "vodafone", "instapay", "bank"], { error: "اختر طريقة الدفع" });
+const MONTH = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "اختر الشهر");
+const check = z
+  .string()
+  .optional()
+  .transform((v) => v === "on");
+
 const date = (label: string, required = false) =>
   z
     .string()
@@ -72,6 +79,9 @@ const date = (label: string, required = false) =>
     .refine((v) => !required || v !== "", req(label))
     .refine((v) => v === "" || validDate(v), `${label} غير صحيح`)
     .transform((v) => v || null);
+
+/** يوم دخل أو خرج فيه المال فعلًا، فلا يكون في المستقبل */
+const paidDay = (label: string) => date(label, true).refine((v) => !v || v <= todayCairo(), "هذا التاريخ لم يأتِ بعد");
 
 const uuid = (label: string) => z.string().uuid(`اختر ${label}`);
 const optUuid = z
@@ -229,7 +239,7 @@ export const packageSchema = z.object({
 export const paymentSchema = z.object({
   client_id: uuid("العميل"),
   amount: amount("المبلغ", { min: 0.01 }),
-  method: z.enum(["cash", "vodafone", "instapay", "bank"], { error: "اختر طريقة الدفع" }),
+  method: METHOD,
   paid_at: date("تاريخ الدفع", true),
   target: z
     .string()
@@ -238,16 +248,72 @@ export const paymentSchema = z.object({
   note: optText("الملاحظة", 500),
 });
 
-export const expenseSchema = z.object({
-  title: text("بند المصروف", 120),
-  category: optText("التصنيف", 60),
-  amount: amount("المبلغ", { min: 0.01 }),
-  monthly: z
-    .string()
-    .optional()
-    .transform((v) => v === "on"),
-  spent_at: date("التاريخ", true),
+export const expenseSchema = z
+  .object({
+    title: text("بند المصروف", 120),
+    category: optText("التصنيف", 60),
+    amount: amount("المبلغ", { min: 0.01 }),
+    monthly: check,
+    spent_at: date("التاريخ", true),
+    method: METHOD.optional(),
+    unpaid: check,
+  })
+  .refine((v) => !v.method || v.unpaid || v.spent_at! <= todayCairo(), { path: ["spent_at"], message: "هذا التاريخ لم يأتِ بعد. إن لم تدفعه فاختر «لم أدفعه بعد»" });
+
+// ---------- الحسابات (006_accounting.sql) ----------
+export const staffSchema = z.object({
+  name: text("الاسم", 80),
+  title: optText("الوظيفة", 80),
+  salary: amount("الراتب"),
+  started_on: date("تاريخ البداية", true),
+  member_id: optUuid,
+  show_slip: check,
 });
+
+export const entrySchema = z.object({
+  staff_id: uuid("الموظف"),
+  kind: z.enum(["advance", "bonus", "deduction"], { error: "اختر النوع" }),
+  amount: amount("المبلغ", { min: 0.01 }),
+  month: MONTH,
+  on_date: paidDay("التاريخ"),
+  method: METHOD.optional().transform((v) => v ?? "cash"),
+  note: optText("السبب", 500),
+  request_id: optUuid,
+});
+
+export const payslipSchema = z
+  .object({
+    staff_id: uuid("الموظف"),
+    month: MONTH,
+    base: amount("الراتب"),
+    bonus: amount("المكافأة", { required: false }),
+    deduction: amount("الخصم", { required: false }),
+    advance: amount("خصم السلفة", { required: false }),
+    method: METHOD,
+    paid_at: paidDay("تاريخ الصرف"),
+    note: optText("الملاحظة", 500),
+  })
+  .refine((v) => v.base + v.bonus - v.deduction - v.advance >= -0.001, { path: ["deduction"], message: "الخصومات أكبر من الراتب" });
+
+export const moveSchema = z
+  .object({
+    kind: z.enum(["income", "draw", "deposit", "transfer"], { error: "اختر نوع الحركة" }),
+    title: optText("البيان", 120),
+    amount: amount("المبلغ", { min: 0.01 }),
+    method: METHOD,
+    to_method: z
+      .string()
+      .optional()
+      .transform((v) => v || null)
+      .pipe(METHOD.nullable()),
+    moved_at: paidDay("التاريخ"),
+  })
+  .refine((v) => v.kind !== "transfer" || v.to_method, { path: ["to_method"], message: "اختر إلى أين حوّلت المبلغ" })
+  .refine((v) => v.kind !== "transfer" || v.to_method !== v.method, { path: ["to_method"], message: "اختر مكانًا مختلفًا" })
+  .transform((v) => ({ ...v, to_method: v.kind === "transfer" ? v.to_method : null }));
+
+const balance = (label: string) => amount(label, { required: false, max: 1_000_000_000 });
+export const balancesSchema = z.object({ cash: balance("المبلغ"), vodafone: balance("المبلغ"), instapay: balance("المبلغ"), bank: balance("المبلغ") });
 
 export const appointmentSchema = z.object({
   title: text("عنوان الموعد", 160),
@@ -300,6 +366,11 @@ export const SCHEMAS = {
   package: packageSchema,
   payment: paymentSchema,
   expense: expenseSchema,
+  staff: staffSchema,
+  entry: entrySchema,
+  payslip: payslipSchema,
+  move: moveSchema,
+  balances: balancesSchema,
   appointment: appointmentSchema,
   profile: profileSchema,
 } as const;

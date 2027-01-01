@@ -3,11 +3,12 @@ import { cronAuthorized, unauthorized } from "@/lib/cron-auth";
 import { notify } from "@/lib/notify";
 import { clientLedger } from "@/lib/balance";
 import { tableMissing } from "@/lib/team";
-import { addDays, cairoToIso, fmtTime, money, todayCairo } from "@/lib/format";
+import { payroll, type PayrollRow } from "@/lib/accounts";
+import { addDays, addMonths, cairoToIso, fmtMonth, fmtTime, money, monthEnd, monthOf, round2, todayCairo } from "@/lib/format";
 import { count } from "@/lib/plural";
 import { fetchAll } from "@/lib/fetch-all";
 import { dueSubscriptions, isPayDay } from "@/lib/recurring";
-import type { Client, Package, Payment, Task } from "@/lib/types";
+import type { Client, Package, Payment, Payslip, Staff, StaffEntry, Task } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -20,7 +21,8 @@ const group = <T extends { owner_id: string }>(rows: T[] | null) => {
 };
 
 /**
- * الملخص اليومي لكل مستخدم: المهام المتأخرة والمستحقة اليوم، مواعيد اليوم، والمستحقات.
+ * الملخص اليومي لكل مستخدم: المهام المتأخرة والمستحقة اليوم، مواعيد اليوم، والمستحقات،
+ * ومواعيد دفع العملاء، والفواتير التي عليك، والمرتبات التي حان صرفها.
  * - يُستدعى كل ساعة (Supabase pg_cron) فيصل لكل مستخدم في ساعته المختارة،
  *   أو مرة يوميًا (Vercel Cron) مع ?all=1 فيصل للجميع.
  * - مفتاح منع التكرار يضمن ملخصًا واحدًا في اليوم مهما تكرر الاستدعاء.
@@ -44,8 +46,9 @@ export async function GET(req: Request) {
   type Row = Record<string, unknown> & { id: string; owner_id: string };
   type Appt = { id: string; owner_id: string; title: string; starts_at: string };
   type Cl = { id: string; owner_id: string; name: string; billing_type: string; archived: boolean };
+  type Bill = { id: string; owner_id: string; title: string; amount: number; spent_at: string };
   type PayDay = { id: string; owner_id: string; pay_day: number; monthly_fee: number | null };
-  const [tasks, appts, clients, payments, packages, payDays] = await Promise.all([
+  const [tasks, appts, clients, payments, packages, payDays, bills, salaries] = await Promise.all([
     fetchAll<Row>((a, b) => db.from("tasks").select("owner_id, id, client_id, package_id, title, status, price, due_date, created_at").in("owner_id", ids).order("id").range(a, b)),
     fetchAll<Appt>((a, b) => db.from("appointments").select("owner_id, id, title, starts_at").in("owner_id", ids).gte("starts_at", dayStart).lt("starts_at", dayEnd).order("starts_at").order("id").range(a, b)),
     fetchAll<Cl>((a, b) => db.from("clients").select("owner_id, id, name, billing_type, archived").in("owner_id", ids).order("id").range(a, b)),
@@ -53,9 +56,13 @@ export async function GET(req: Request) {
     fetchAll<Row>((a, b) => db.from("packages").select("owner_id, id, client_id, price, status, created_at").in("owner_id", ids).order("id").range(a, b)),
     // العمود من 005_clients_strategy.sql؛ قبل تشغيله لا توجد أيام دفع
     fetchAll<PayDay>((a, b) => db.from("clients").select("owner_id, id, pay_day, monthly_fee").in("owner_id", ids).eq("archived", false).not("pay_day", "is", null).order("id").range(a, b)).catch(() => [] as PayDay[]),
+    // فواتير عليك موعدها اليوم أو غدًا (006_accounting.sql)
+    fetchAll<Bill>((a, b) => db.from("expenses").select("owner_id, id, title, amount, spent_at").in("owner_id", ids).eq("paid", false).gte("spent_at", today).lte("spent_at", addDays(today, 1)).order("spent_at").order("id").range(a, b)).catch(() => [] as Bill[]),
+    unpaidSalaries(db, ids, today),
   ]);
   const T = group(tasks), A = group(appts), C = group(clients), P = group(payments), K = group(packages);
   const D = group(payDays.filter((c) => isPayDay(c.pay_day, today)));
+  const B = group(bills);
   const firstOfMonth = today.endsWith("-01");
   let sent = 0;
 
@@ -120,7 +127,7 @@ export async function GET(req: Request) {
       });
       if (payers.length) {
         const one = payers.length === 1;
-        const title = one ? `موعد دفع ${payers[0].name} اليوم` : `موعد دفع ${count(payers.length, "client")} اليوم`;
+        const title = one ? `موعد دفع ${payers[0].name} اليوم` : `موعد الدفع اليوم: ${count(payers.length, "client")}`;
         const r = await notify({
           userId: p.id,
           kind: "payday",
@@ -129,6 +136,37 @@ export async function GET(req: Request) {
           url: one ? `/clients/${payers[0].id}` : "/clients?show=owes",
           dedupeKey: `payday:${today}`,
           email: { subject: title, intro: "حان موعد الدفع المتفق عليه:", lines: payers.slice(0, 20).map((x) => ({ label: x.name, value: money(x.amount) })), cta: one ? "افتح ملف العميل" : "افتح العملاء" },
+        });
+        if (r.created) sent++;
+      }
+
+      for (const [day, word] of [[today, "اليوم"], [addDays(today, 1), "غدًا"]] as const) {
+        const due = (B.get(p.id) ?? []).filter((x) => x.spent_at === day);
+        if (!due.length) continue;
+        const title = due.length === 1 ? `موعد دفع «${due[0].title}» ${word}` : `عليك ${word} ${count(due.length, "bill")}`;
+        const r = await notify({
+          userId: p.id,
+          kind: "bill",
+          title,
+          body: due.length === 1 ? `المطلوب ${money(Number(due[0].amount))}` : due.slice(0, 5).map((x) => `${x.title}: ${money(Number(x.amount))}`).join("، "),
+          url: "/money/expenses#bills",
+          dedupeKey: `bills:${today}:${day}`,
+          email: { subject: title, intro: "فواتير عليك لم تُسجَّل مدفوعة بعد:", lines: due.slice(0, 20).map((x) => ({ label: x.title, value: money(Number(x.amount)) })), cta: "افتح الفواتير" },
+        });
+        if (r.created) sent++;
+      }
+
+      const pay = salaries.get(p.id);
+      if (pay) {
+        const title = `مرتبات ${fmtMonth(pay.month)} لم تُصرف بعد`;
+        const r = await notify({
+          userId: p.id,
+          kind: "payroll",
+          title,
+          body: `${count(pay.rows.length, "salary")} بإجمالي ${money(pay.total)}`,
+          url: pay.month === today.slice(0, 7) ? "/money/salaries" : `/money/salaries?month=${pay.month}`,
+          dedupeKey: `payroll:${today}`,
+          email: { subject: title, intro: "حان موعد صرف المرتبات. اصرفها بضغطة واحدة من صفحة المرتبات:", lines: [...pay.rows.slice(0, 20).map((x) => ({ label: x.staff.name, value: money(x.net) })), { label: "الإجمالي", value: money(pay.total) }], cta: "افتح المرتبات" },
         });
         if (r.created) sent++;
       }
@@ -155,6 +193,35 @@ export async function GET(req: Request) {
   );
   const staff = await staffDigest(db, ids, today);
   return Response.json({ ok: true, users: due.length, sent: sent + staff });
+}
+
+/**
+ * المرتبات التي حان صرفها: مرتبات الشهر في آخر يوم منه، وما بقي من الشهر الماضي يوم ٥.
+ * في بقية الأيام لا استعلام. قبل تشغيل 006_accounting.sql لا شيء.
+ */
+async function unpaidSalaries(db: ReturnType<typeof supabaseAdmin>, ids: string[], today: string): Promise<Map<string, { month: string; rows: PayrollRow[]; total: number }>> {
+  const ym = monthOf(today);
+  const month = today === monthEnd(ym) ? ym : today.endsWith("-05") ? addMonths(ym, -1) : null;
+  const out = new Map<string, { month: string; rows: PayrollRow[]; total: number }>();
+  if (!month) return out;
+  type O<T> = T & { owner_id: string };
+  try {
+    const [staff, slips, entries] = await Promise.all([
+      fetchAll<O<Staff>>((a, b) => db.from("staff").select("owner_id, id, member_id, name, title, salary, started_on, active, show_slip").in("owner_id", ids).order("name").order("id").range(a, b)),
+      fetchAll<O<Payslip>>((a, b) => db.from("payslips").select("owner_id, id, staff_id, month, base, bonus, deduction, advance, method, paid_at, note, created_at").in("owner_id", ids).order("id").range(a, b)),
+      fetchAll<O<StaffEntry>>((a, b) => db.from("staff_entries").select("owner_id, id, staff_id, request_id, kind, amount, month, on_date, method, note, created_at").in("owner_id", ids).order("id").range(a, b)),
+    ]);
+    const S = group(staff.map((s) => ({ ...s, salary: Number(s.salary) })));
+    const L = group(slips.map((p) => ({ ...p, base: Number(p.base), bonus: Number(p.bonus), deduction: Number(p.deduction), advance: Number(p.advance) })));
+    const E = group(entries.map((e) => ({ ...e, amount: Number(e.amount) })));
+    for (const [owner, list] of S) {
+      const rows = payroll({ staff: list, payslips: L.get(owner) ?? [], entries: E.get(owner) ?? [] }, month).filter((r) => !r.slip);
+      if (rows.length) out.set(owner, { month, rows, total: round2(rows.reduce((s, r) => s + r.net, 0)) });
+    }
+  } catch (e) {
+    if (!/could not find the table|does not exist/i.test((e as Error).message)) console.error("[digest] salaries", (e as Error).message);
+  }
+  return out;
 }
 
 /** ملخص الموظفين: مهامهم المتأخرة والمستحقة اليوم. بلا أي مبالغ. */
