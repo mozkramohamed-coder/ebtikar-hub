@@ -10,7 +10,7 @@ import { count } from "@/lib/plural";
 import { MAX_BULK, norm, notesOf } from "@/lib/quick-tasks";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { readTaskSheet } from "@/lib/task-sheet";
-import { notifyAssigned, purgeTaskFiles } from "@/lib/team";
+import { notifyAssigned, purgeTaskFiles, tableMissing } from "@/lib/team";
 import { fieldErrors, taskFormSchema } from "@/lib/validation";
 
 /** يقرأ الملف ويرجّع جدوله للمراجعة، ومعه معرّف العميل إن كان قالبًا خاصًا به. لا يحفظ شيئًا. */
@@ -163,4 +163,132 @@ export async function undoTasks(ids: string[], clientIds: string[]): Promise<str
   }
   revalidatePath("/", "layout");
   return error ? "تعذّر التراجع. احذف المهام من صفحة المهام." : null;
+}
+
+// ---------- المهام المحددة ----------
+const MAX_PICK = 1000;
+/** المعرّفات تُرسل في رابط الطلب، فنقسمها حتى لا يطول */
+const parts = <T>(xs: T[], size = 150): T[][] => Array.from({ length: Math.ceil(xs.length / size) }, (_, i) => xs.slice(i * size, (i + 1) * size));
+const pickedIds = z.array(z.string().uuid()).min(1).max(MAX_PICK);
+const TOO_MANY = `الحد الأقصى ${count(MAX_PICK, "task")} في المرة الواحدة.`;
+
+const snapshotSchema = z.object({
+  tasks: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        client_id: z.string().uuid(),
+        package_id: z.string().uuid().nullable(),
+        title: z.string().max(160),
+        type: z.string().max(40),
+        status: z.enum(["todo", "doing", "review", "done"]),
+        price: z.number(),
+        hours: z.number(),
+        due_date: z.string().nullable(),
+        notes: z.string().max(2000).nullable(),
+        created_at: z.string(),
+        completed_at: z.string().nullable(),
+      }),
+    )
+    .max(MAX_PICK),
+  assigns: z.array(z.object({ task_id: z.string().uuid(), member_id: z.string().uuid(), brief: z.string().max(4000).nullable(), show_client: z.boolean(), assigned_at: z.string(), seen_at: z.string().nullable() })).max(MAX_PICK),
+  payments: z.array(z.object({ id: z.string().uuid(), task_id: z.string().uuid() })),
+});
+type Snapshot = z.infer<typeof snapshotSchema>;
+
+/** يحذف المهام المحددة. undo نسخة منها لزر «تراجع»، ولا تُعطى إن كان فيها ما سلّمه موظف لأن ملفاته تُحذف نهائيًا */
+export async function deleteTasks(input: string[]): Promise<{ n: number; error?: string; undo?: Snapshot }> {
+  const { sb, user } = await requireUser();
+  const ids = pickedIds.safeParse(input);
+  if (!ids.success) return { n: 0, error: TOO_MANY };
+  const undo: Snapshot = { tasks: [], assigns: [], payments: [] };
+  let whole = true;
+  const reads = await Promise.all(
+    parts(ids.data).map((p) =>
+      Promise.all([
+        sb.from("tasks").select("id, client_id, package_id, title, type, status, price, hours, due_date, notes, created_at, completed_at").in("id", p),
+        sb.from("task_assignments").select("task_id, member_id, brief, show_client, assigned_at, seen_at").in("task_id", p),
+        sb.from("payments").select("id, task_id").in("task_id", p),
+        sb.from("task_deliveries").select("id").in("task_id", p).limit(1),
+      ]),
+    ),
+  );
+  for (const [t, a, pay, sent] of reads) {
+    if (t.error || pay.error || [a.error, sent.error].some((e) => e && !tableMissing(e)) || sent.data?.length) whole = false;
+    undo.tasks.push(...((t.data ?? []) as Snapshot["tasks"]));
+    undo.assigns.push(...((a.data ?? []) as Snapshot["assigns"]));
+    undo.payments.push(...((pay.data ?? []) as Snapshot["payments"]));
+  }
+
+  const gone: string[] = [];
+  let failed = false;
+  for (const p of parts(ids.data)) {
+    const { data, error } = await sb.from("tasks").delete().in("id", p).select("id");
+    if ((failed = !!error)) break;
+    gone.push(...data!.map((t) => t.id as string));
+  }
+  purgeTaskFiles(user.id, gone);
+  revalidatePath("/", "layout");
+  if (failed) return { n: gone.length, error: gone.length ? `حُذفت ${count(gone.length, "task")} فقط. حاول حذف الباقي مرة أخرى.` : "تعذّر الحذف. لم تُحذف أي مهمة." };
+  if (!gone.length) return { n: 0, error: "هذه المهام محذوفة بالفعل." };
+  return { n: gone.length, undo: whole ? undo : undefined };
+}
+
+/** يعيد ما حذفه deleteTasks: المهام بتواريخها وموظفيها وربط دفعاتها */
+export async function restoreTasks(input: Snapshot): Promise<string | null> {
+  const { sb } = await requireUser();
+  const s = snapshotSchema.safeParse(input);
+  if (!s.success || !s.data.tasks.length) return "تعذّر التراجع.";
+  const { error } = await sb.from("tasks").upsert(s.data.tasks, { onConflict: "id", ignoreDuplicates: true });
+  if (error) return "تعذّر التراجع. لم تعد المهام.";
+  const rest = await Promise.all([
+    s.data.assigns.length ? sb.from("task_assignments").upsert(s.data.assigns, { onConflict: "task_id", ignoreDuplicates: true }) : { error: null },
+    ...s.data.payments.map((p) => sb.from("payments").update({ task_id: p.task_id }).eq("id", p.id)),
+  ]);
+  revalidatePath("/", "layout");
+  return rest.some((r) => r.error) ? "عادت المهام، لكن تعذّرت استعادة بعض الإسناد أو ربط الدفعات." : null;
+}
+
+const placeSchema = z.array(z.object({ id: z.string().uuid(), client_id: z.string().uuid(), package_id: z.string().uuid().nullable() })).max(MAX_PICK);
+type Places = z.infer<typeof placeSchema>;
+
+/** ينقل المهام إلى عميل آخر. الباقة تخص عميلها، فتخرج المهمة منها. undo أماكنها السابقة */
+export async function moveTasks(input: string[], clientId: string): Promise<{ error?: string; undo: Places }> {
+  const { sb } = await requireUser();
+  const ids = pickedIds.safeParse(input);
+  const to = z.string().uuid().safeParse(clientId);
+  if (!ids.success) return { error: TOO_MANY, undo: [] };
+  if (!to.success) return { error: "اختر العميل", undo: [] };
+  const reads = await Promise.all(parts(ids.data).map((p) => sb.from("tasks").select("id, client_id, package_id").in("id", p).neq("client_id", to.data)));
+  if (reads.some((r) => r.error)) return { error: "تعذّر الاتصال بقاعدة البيانات. لم تُنقل أي مهمة.", undo: [] };
+  const old = reads.flatMap((r) => r.data as Places);
+  if (!old.length) return { error: "المهام المحددة عند هذا العميل بالفعل.", undo: [] };
+  const undo: Places = [];
+  for (const p of parts(old)) {
+    const { error } = await sb.from("tasks").update({ client_id: to.data, package_id: null }).in("id", p.map((t) => t.id));
+    if (error) {
+      const back = undo.length ? await putBack(sb, undo) : true;
+      revalidatePath("/", "layout");
+      return { error: !back ? "تعذّر إكمال النقل، ونُقل بعض المهام. حدّث الصفحة وانقل الباقي." : /client_not_found/.test(error.message) ? "العميل غير موجود أو حُذف. لم تُنقل أي مهمة." : "تعذّر النقل. لم تُنقل أي مهمة؛ حاول مرة أخرى.", undo: [] };
+    }
+    undo.push(...p);
+  }
+  revalidatePath("/", "layout");
+  return { undo };
+}
+
+/** يعيد كل مهمة إلى عميلها وباقتها؛ طلب واحد لكل عميل وباقة */
+async function putBack(sb: Awaited<ReturnType<typeof requireUser>>["sb"], places: Places): Promise<boolean> {
+  const groups = Map.groupBy(places, (t) => `${t.client_id}|${t.package_id ?? ""}`);
+  const res = await Promise.all([...groups.values()].flatMap((g) => parts(g).map((p) => sb.from("tasks").update({ client_id: g[0].client_id, package_id: g[0].package_id }).in("id", p.map((t) => t.id)))));
+  return !res.some((r) => r.error);
+}
+
+export async function moveTasksBack(input: Places): Promise<string | null> {
+  const { sb } = await requireUser();
+  const places = placeSchema.safeParse(input);
+  if (!places.success || !places.data.length) return "تعذّر التراجع.";
+  const ok = await putBack(sb, places.data);
+  revalidatePath("/", "layout");
+  return ok ? null : "تعذّر التراجع عن بعض المهام. حدّث الصفحة وراجعها.";
 }

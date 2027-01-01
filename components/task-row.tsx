@@ -12,6 +12,7 @@ import type { Task, TaskStatus } from "@/lib/types";
 import { removeRow } from "./delete-button";
 import { openForm } from "./form-host";
 import { Menu, type MenuItem } from "./menu";
+import { useSelect } from "./select-tasks";
 import { toast } from "./toast";
 import { ClientAvatar } from "./ui";
 
@@ -218,7 +219,34 @@ export interface TaskRowProps {
  * صف مهمة يتكيّف مع عرض الحاوية (@container) لا الشاشة:
  * الواسع أعمدة متحاذية، والضيق سطر للعنوان وتحته التفاصيل الموجودة فقط.
  */
-export function TaskRow({ task, clientName, logo, remaining, today, packageName, showClient = true, dayShown = false, leaves = false }: TaskRowProps) {
+export function TaskRow(props: TaskRowProps) {
+  return useSelect()?.on ? <PickRow {...props} /> : <FullRow {...props} />;
+}
+
+/** أثناء التحديد: الصف كله مربع اختيار، بلا أزرار تُضغط بالخطأ */
+function PickRow({ task, clientName, remaining, today, packageName, showClient = true }: TaskRowProps) {
+  const s = useSelect()!;
+  const on = s.has(task.id);
+  return (
+    <label data-row={task.id} className={`flex min-h-[54px] cursor-pointer items-center gap-3 px-4 py-2 transition-colors select-none @3xl:gap-4 @3xl:px-5 ${on ? "bg-b-50" : "hover:bg-page/70"}`}>
+      <input type="checkbox" data-pick={task.id} checked={on} onChange={(e) => s.toggle(task.id, e.target.checked, (e.nativeEvent as MouseEvent).shiftKey)} className="m-0.5 size-5 shrink-0 accent-b-600" />
+      <span className="min-w-0 flex-1">
+        <span className="block leading-6 font-semibold break-words">{task.title}</span>
+        <span className="flex flex-wrap items-center gap-x-2.5 text-[13px] leading-5 text-ink-3">
+          {showClient && <span className="max-w-full truncate font-semibold text-ink-2">{clientName}</span>}
+          <span>{typeLabel(task.type)}</span>
+          {packageName && <span className="min-w-0 truncate">ضمن «{packageName}»</span>}
+          <DueLabel task={task} today={today} />
+          {task.assignment && <span className="font-semibold text-ink-2">{task.assignment.name}</span>}
+          <span className="empty:hidden"><Price task={task} remaining={remaining} /></span>
+        </span>
+      </span>
+      {task.status !== "todo" && <span className={`badge h-7 shrink-0 px-2.5 ${STATUS_COLORS[task.status]}`}>{STATUS_LABELS[task.status]}</span>}
+    </label>
+  );
+}
+
+function FullRow({ task, clientName, logo, remaining, today, packageName, showClient = true, dayShown = false, leaves = false }: TaskRowProps) {
   const s = useStatus(task);
   const delivering = s.status === "done" && task.status !== "done";
   const priced = !task.package_id && task.price > 0;

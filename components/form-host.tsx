@@ -6,6 +6,7 @@ import { Sheet } from "./modal";
 import { AssignPanel } from "./forms/assign-form";
 import { CredsPanel, InvitedPanel, MemberForm } from "./forms/member-form";
 import { TaskForm } from "./forms/task-form";
+import { TransferForm } from "./forms/transfer-form";
 import { PaymentForm } from "./forms/payment-form";
 import { ClientForm } from "./forms/client-form";
 import { LogosForm } from "./forms/logos-form";
@@ -13,6 +14,7 @@ import { AppointmentForm, ExpenseForm, PackageForm } from "./forms/misc-forms";
 import { BalancesForm, EntryForm, MoveForm, SalaryForm, StaffForm } from "./forms/money-forms";
 import type { PayrollRow } from "@/lib/accounts";
 import type { Creds } from "@/app/team-actions";
+import type { Pickable } from "@/lib/task-groups";
 import type { Appointment, CashMove, Client, EntryKind, Expense, Member, Method, MoveKind, Package, Payment, Payslip, Staff, StaffEntry, Task } from "@/lib/types";
 
 export interface FormDefaults {
@@ -48,10 +50,11 @@ export type FormReq =
   | { kind: "balances"; item?: undefined; now: Record<Method, number> }
   | { kind: "creds"; item?: undefined; creds: Creds }
   | { kind: "invited"; item?: undefined; who: { name: string; email: string } }
+  | { kind: "transfer"; item?: undefined; picked: Pickable[]; onMoved: () => void }
   | { kind: "assign"; item: Task };
 export type FormKind = FormReq["kind"];
 /** النماذج التي تُفتح فارغة من أي زر إضافة */
-export type AddKind = Exclude<FormKind, "assign" | "creds" | "invited" | "salary" | "balances">;
+export type AddKind = Exclude<FormKind, "assign" | "creds" | "invited" | "salary" | "balances" | "transfer">;
 
 const TITLES: Record<FormKind, [string, string]> = {
   task: ["مهمة جديدة", "تعديل المهمة"],
@@ -69,6 +72,7 @@ const TITLES: Record<FormKind, [string, string]> = {
   balances: ["ما معك الآن", ""],
   creds: ["بيانات الدخول", ""],
   invited: ["أُرسلت الدعوة", ""],
+  transfer: ["نقل إلى عميل آخر", ""],
   assign: ["إسناد المهمة", "متابعة التنفيذ"],
 };
 
@@ -129,6 +133,8 @@ export function FormHost() {
             return <CredsPanel creds={req.creds} onDone={close} />;
           case "invited":
             return <InvitedPanel who={req.who} onDone={close} />;
+          case "transfer":
+            return <TransferForm picked={req.picked} onMoved={req.onMoved} onDone={close} />;
           case "assign":
             return <AssignPanel task={req.item} onDone={close} />;
         }

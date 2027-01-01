@@ -4,7 +4,7 @@ import { getData } from "@/lib/data";
 import { allTypes, STATUS_LABELS, STATUS_ORDER, typeLabel } from "@/lib/constants";
 import { fmtNum } from "@/lib/format";
 import { filterTasks, parseTaskFilter, taskFilterQuery } from "@/lib/filters";
-import { clientGroups, dayGroups, waiting, type TaskGroup } from "@/lib/task-groups";
+import { clientGroups, dayGroups, pickables, waiting, type TaskGroup } from "@/lib/task-groups";
 import { href } from "@/lib/href";
 import { pageLimit } from "@/lib/page-limit";
 import { count } from "@/lib/plural";
@@ -13,6 +13,7 @@ import { Board } from "@/components/board";
 import { FilterBar, FilterChips, LoadMore, NavSelect, Segmented } from "@/components/filters";
 import { AutoOpen, AutoOpenWork } from "@/components/form-host";
 import { SearchBox } from "@/components/search-box";
+import { PickGroup, SelectTasks, SelectToggle } from "@/components/select-tasks";
 import { TaskRow } from "@/components/task-row";
 import { ClientAvatar, Empty, PageHeader } from "@/components/ui";
 import type { Client, Task } from "@/lib/types";
@@ -29,19 +30,22 @@ function summary(list: Task[], today: string) {
   return parts.length ? parts.join("، ") : count(list.length, "task");
 }
 
-function GroupHead({ count: n, note, add, children }: { count: number; note?: string; add?: ReactNode; children: ReactNode }) {
+function GroupHead({ count: n, note, add, pick, children }: { count: number; pick?: ReactNode; note?: string; add?: ReactNode; children: ReactNode }) {
   return (
     <div className="mb-2 flex min-h-10 items-center gap-2.5 px-1">
       <h2 className="flex min-w-0 items-center text-[17px] font-bold">{children}</h2>
       <span className="num text-[15px] font-semibold text-ink-3">{fmtNum(n)}</span>
       {note && <p className="min-w-0 truncate text-[13px] text-ink-3 max-sm:hidden">{note}</p>}
-      {add && <span className="ms-auto shrink-0">{add}</span>}
+      <span className="ms-auto flex shrink-0 items-center gap-1">
+        {pick}
+        {add}
+      </span>
     </div>
   );
 }
 
 /** كل عميل في بطاقة، وعلى الشاشة الواسعة بطاقتان متجاورتان بدل صفوف نصفها فارغ */
-function ClientCards({ groups, client, row }: { groups: { key: string; items: Task[]; total: number }[]; client: (id: string) => Client | undefined; row: (t: Task) => ReactNode }) {
+function ClientCards({ groups, client, row }: { groups: { key: string; items: Task[]; total: number; ids: string[] }[]; client: (id: string) => Client | undefined; row: (t: Task) => ReactNode }) {
   return (
     <div className="@container">
       <div className={`-mb-4 ${groups.length > 1 ? "gap-4 @4xl:columns-2" : ""}`}>
@@ -57,7 +61,10 @@ function ClientCards({ groups, client, row }: { groups: { key: string; items: Ta
                   </Link>
                 </h3>
                 <span className="num text-sm text-ink-3">{fmtNum(g.total)}</span>
-                <AddButton kind="task" label={`مهمة جديدة: ${c?.name ?? ""}`} iconOnly className="icon-btn ms-auto -me-2" defaults={{ client: g.key }} />
+                <span className="ms-auto -me-2 flex shrink-0 items-center gap-1">
+                  <PickGroup ids={g.ids} name={c?.name ?? ""} />
+                  <AddButton kind="task" label={`مهمة جديدة: ${c?.name ?? ""}`} iconOnly className="icon-btn" defaults={{ client: g.key }} />
+                </span>
               </div>
               <div className="divide-y divide-line">{g.items.map(row)}</div>
             </section>
@@ -102,8 +109,11 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const shown = (groups ?? ([{ key: "all", items: list }] as TaskGroup[])).flatMap((g) => {
     const items = g.items.slice(0, Math.max(0, room));
     room -= items.length;
-    return items.length ? [{ ...g, items, total: g.items.length }] : [];
+    return items.length ? [{ ...g, items, total: g.items.length, ids: g.items.map((t) => t.id) }] : [];
   });
+
+  const canPick = view !== "board" && list.length > 0;
+  const pick = canPick ? pickables(list, new Set(shown.flatMap((g) => g.items.map((t) => t.id))), d.today) : { items: [], batches: [] };
 
   return (
     <>
@@ -134,60 +144,63 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
           </Link>
         )}
       </FilterBar>
-      <div className="mt-3 mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 md:mb-6">
-        <div className="max-md:w-full">
-          {view !== "board" && <FilterChips base="/tasks" params={params} name="status" label="الحالة" counts={counts} current={f.status} options={[["open", "المفتوحة"], ...STATUS_ORDER.map((s) => [s, STATUS_LABELS[s]] as [string, string]), ["all", "الكل"]]} />}
+      <SelectTasks {...pick}>
+        <div className="mt-3 mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 md:mb-6">
+          <div className="max-md:w-full">
+            {view !== "board" && <FilterChips base="/tasks" params={params} name="status" label="الحالة" counts={counts} current={f.status} options={[["open", "المفتوحة"], ...STATUS_ORDER.map((s) => [s, STATUS_LABELS[s]] as [string, string]), ["all", "الكل"]]} />}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-between xl:ms-auto">
+            {canPick && <SelectToggle />}
+            <Segmented
+              base="/tasks"
+              params={params}
+              name="view"
+              current={view}
+              label="طريقة العرض"
+              options={[
+                { value: "list", label: <span><span className="max-sm:hidden">حسب </span>الموعد</span>, icon: <CalendarDays className="size-4 max-sm:hidden" aria-hidden /> },
+                { value: "client", label: <span><span className="max-sm:hidden">حسب </span>العميل</span>, icon: <UsersRound className="size-4 max-sm:hidden" aria-hidden /> },
+                { value: "board", label: "لوحة", icon: <KanbanSquare className="size-4 max-sm:hidden" aria-hidden /> },
+              ]}
+            />
+          </div>
         </div>
-        <div className="max-md:w-full xl:ms-auto">
-          <Segmented
-            base="/tasks"
-            params={params}
-            name="view"
-            current={view}
-            label="طريقة العرض"
-            options={[
-              { value: "list", label: "حسب الموعد", icon: <CalendarDays className="size-4 max-[359px]:hidden" aria-hidden /> },
-              { value: "client", label: "حسب العميل", icon: <UsersRound className="size-4 max-[359px]:hidden" aria-hidden /> },
-              { value: "board", label: "لوحة", icon: <KanbanSquare className="size-4 max-[359px]:hidden" aria-hidden /> },
-            ]}
-          />
-        </div>
-      </div>
 
-      {list.length === 0 ? (
-        <div className="card">
-          <Empty
-            icon={ListChecks}
-            title={filtered ? "لا مهام تطابق التصفية" : "لا مهام هنا"}
-            text={f.q ? "جرّب كلمة أخرى أو امسح البحث." : filtered ? "غيّر التصفية أو امسحها لترى باقي المهام." : "أضف مهمة وحدّد موعدها، ونذكّرك بها قبل أن تتأخر."}
-            action={!filtered && <div className="flex flex-wrap justify-center gap-2"><AddButton kind="task" /><Link href="/tasks/bulk" className="btn btn-secondary"><Rows3 className="size-[18px]" aria-hidden /> إضافة مجمّعة</Link></div>}
-          />
-        </div>
-      ) : view === "board" ? (
-        <Board items={list.map((task) => ({ task, client: name(task), remaining: rem(task) }))} today={d.today} doneHref="/tasks?status=done" />
-      ) : (
-        <div className="stagger space-y-6 md:space-y-7">
-          {view === "client" ? (
-            <ClientCards groups={shown} client={(id) => d.clientMap.get(id)} row={(t) => row(t, { showClient: false })} />
-          ) : (
-            shown.map((g) => (
-              <section key={g.key}>
-                {g.title && (
-                  <GroupHead count={g.total} note={g.note} add={g.date && <AddButton kind="task" label={`مهمة جديدة: ${g.title}`} iconOnly className="icon-btn" defaults={{ date: g.date }} />}>
-                    <span className={g.tone}>{g.title}</span>
-                  </GroupHead>
-                )}
-                {g.key === "none" && g.total > 3 && !f.client ? (
-                  <ClientCards groups={clientGroups(g.items).map((k) => ({ ...k, total: k.items.length }))} client={(id) => d.clientMap.get(id)} row={(t) => row(t, { showClient: false })} />
-                ) : (
-                  <div className="card @container divide-y divide-line overflow-hidden">{g.items.map((t) => row(t, { dayShown: !!g.date }))}</div>
-                )}
-              </section>
-            ))
-          )}
-          <LoadMore base="/tasks" params={params} shown={Math.min(limit, list.length)} total={list.length} />
-        </div>
-      )}
+        {list.length === 0 ? (
+          <div className="card">
+            <Empty
+              icon={ListChecks}
+              title={filtered ? "لا مهام تطابق التصفية" : "لا مهام هنا"}
+              text={f.q ? "جرّب كلمة أخرى أو امسح البحث." : filtered ? "غيّر التصفية أو امسحها لترى باقي المهام." : "أضف مهمة وحدّد موعدها، ونذكّرك بها قبل أن تتأخر."}
+              action={!filtered && <div className="flex flex-wrap justify-center gap-2"><AddButton kind="task" /><Link href="/tasks/bulk" className="btn btn-secondary"><Rows3 className="size-[18px]" aria-hidden /> إضافة مجمّعة</Link></div>}
+            />
+          </div>
+        ) : view === "board" ? (
+          <Board items={list.map((task) => ({ task, client: name(task), remaining: rem(task) }))} today={d.today} doneHref="/tasks?status=done" />
+        ) : (
+          <div className="stagger space-y-6 md:space-y-7">
+            {view === "client" ? (
+              <ClientCards groups={shown} client={(id) => d.clientMap.get(id)} row={(t) => row(t, { showClient: false })} />
+            ) : (
+              shown.map((g) => (
+                <section key={g.key}>
+                  {g.title && (
+                    <GroupHead count={g.total} note={g.note} pick={<PickGroup ids={g.ids} name={g.title} />} add={g.date && <AddButton kind="task" label={`مهمة جديدة: ${g.title}`} iconOnly className="icon-btn" defaults={{ date: g.date }} />}>
+                      <span className={g.tone}>{g.title}</span>
+                    </GroupHead>
+                  )}
+                  {g.key === "none" && g.total > 3 && !f.client ? (
+                    <ClientCards groups={clientGroups(g.items).map((k) => ({ ...k, total: k.items.length, ids: k.items.map((t) => t.id) }))} client={(id) => d.clientMap.get(id)} row={(t) => row(t, { showClient: false })} />
+                  ) : (
+                    <div className="card @container divide-y divide-line overflow-hidden">{g.items.map((t) => row(t, { dayShown: !!g.date }))}</div>
+                  )}
+                </section>
+              ))
+            )}
+            <LoadMore base="/tasks" params={params} shown={Math.min(limit, list.length)} total={list.length} />
+          </div>
+        )}
+      </SelectTasks>
       {sp.new === "1" && <AutoOpen kind="task" />}
       {work && <AutoOpenWork task={work} />}
     </>

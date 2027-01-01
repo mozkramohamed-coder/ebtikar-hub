@@ -25,6 +25,9 @@ const FORMS = {
 } as const;
 export type Noun = keyof typeof FORMS;
 
+/** بعد فعل أو مضاف: «حذف مهمتين»، لا «حذف مهمتان» */
+export const countObj = (n: number, noun: Noun): string => (n === 2 ? FORMS[noun][1].replace(/ان$/, "ين") : count(n, noun));
+
 /** «٣ مهام»، «مهمة واحدة»، «١٢ مهمة» */
 export function count(n: number, noun: Noun): string {
   const f = FORMS[noun];

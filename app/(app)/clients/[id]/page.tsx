@@ -9,6 +9,7 @@ import { dueItems } from "@/lib/filters";
 import { fmtDate, fmtNum, money } from "@/lib/format";
 import { count } from "@/lib/plural";
 import { dueSubscriptions } from "@/lib/recurring";
+import { pickables } from "@/lib/task-groups";
 import { duesText } from "@/lib/whatsapp";
 import { AddButton, EditButton } from "@/components/add-buttons";
 import { ClientActions } from "@/components/client-actions";
@@ -17,6 +18,7 @@ import { DeleteButton } from "@/components/delete-button";
 import { PayButton } from "@/components/pay-button";
 import { PackageToggle } from "@/components/package-toggle";
 import { SubscriptionsBanner } from "@/components/recurring";
+import { SelectTasks, SelectToggle } from "@/components/select-tasks";
 import { TaskRow } from "@/components/task-row";
 import { Segmented } from "@/components/filters";
 import { Badge, ClientAvatar, Empty, Progress, Section, StatCard, Stats } from "@/components/ui";
@@ -42,6 +44,7 @@ export default async function ClientPage({ params, searchParams }: P) {
     .filter((t) => t.client_id === id)
     .sort((a, b) => Number(a.status === "done") - Number(b.status === "done") || (a.status === "done" ? (b.completed_at ?? "").localeCompare(a.completed_at ?? "") : (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999")));
   const openN = tasks.filter((t) => t.status !== "done").length;
+  const visible = tasks.slice(0, Math.max(SHOWN, openN));
   const pkgs = d.packages.filter((k) => k.client_id === id);
   const pays = d.payments.filter((p) => p.client_id === id);
   const titles = new Map([...tasks.map((t) => [t.id, t.title] as const), ...pkgs.map((k) => [k.id, `باقة: ${k.name}`] as const)]);
@@ -93,26 +96,28 @@ export default async function ClientPage({ params, searchParams }: P) {
       </div>
 
       <div className="mt-5 grid items-start gap-5 md:gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <Section flush title="المهام" hint={tasks.length ? `${openN ? `المفتوح ${fmtNum(openN)} من ` : ""}${fmtNum(tasks.length)}` : undefined}>
-          {tasks.length ? (
-            <>
-              <div className="@container divide-y divide-line">
-                {tasks.slice(0, Math.max(SHOWN, openN)).map((t) => (
-                  <TaskRow key={t.id} task={t} clientName={c.name} showClient={false} remaining={l.taskRemaining.get(t.id) ?? 0} today={d.today} packageName={t.package_id ? pkgName.get(t.package_id) : undefined} />
-                ))}
-              </div>
-              {tasks.length > Math.max(SHOWN, openN) && (
-                <div className="border-t border-line p-3 text-center">
-                  <Link href={`/tasks?status=all&client=${id}`} className="btn btn-secondary btn-sm">
-                    عرض كل المهام ({fmtNum(tasks.length)})
-                  </Link>
+        <SelectTasks className="min-w-0" {...pickables(tasks, new Set(visible.map((t) => t.id)), d.today)}>
+          <Section flush title="المهام" action={tasks.length > 0 && <SelectToggle />} hint={tasks.length ? `${openN ? `المفتوح ${fmtNum(openN)} من ` : ""}${fmtNum(tasks.length)}` : undefined}>
+            {tasks.length ? (
+              <>
+                <div className="@container divide-y divide-line">
+                  {visible.map((t) => (
+                    <TaskRow key={t.id} task={t} clientName={c.name} showClient={false} remaining={l.taskRemaining.get(t.id) ?? 0} today={d.today} packageName={t.package_id ? pkgName.get(t.package_id) : undefined} />
+                  ))}
                 </div>
-              )}
-            </>
-          ) : (
-            <Empty icon={ListChecks} title="لا مهام لهذا العميل بعد" text="أضفها واحدة واحدة، أو املأ قالب إكسل وارفعه مرة واحدة." action={<div className="flex flex-wrap justify-center gap-2"><AddButton kind="task" className="btn btn-soft" defaults={{ client: id }} /><Link href={bulkHref} className="btn btn-secondary"><FileSpreadsheet className="size-[18px]" aria-hidden /> مهام من ملف</Link></div>} />
-          )}
-        </Section>
+                {tasks.length > visible.length && (
+                  <div className="border-t border-line p-3 text-center">
+                    <Link href={`/tasks?status=all&client=${id}`} className="btn btn-secondary btn-sm">
+                      عرض كل المهام ({fmtNum(tasks.length)})
+                    </Link>
+                  </div>
+                )}
+              </>
+            ) : (
+              <Empty icon={ListChecks} title="لا مهام لهذا العميل بعد" text="أضفها واحدة واحدة، أو املأ قالب إكسل وارفعه مرة واحدة." action={<div className="flex flex-wrap justify-center gap-2"><AddButton kind="task" className="btn btn-soft" defaults={{ client: id }} /><Link href={bulkHref} className="btn btn-secondary"><FileSpreadsheet className="size-[18px]" aria-hidden /> مهام من ملف</Link></div>} />
+            )}
+          </Section>
+        </SelectTasks>
 
         <div className="grid min-w-0 gap-5 md:gap-6">
           <ClientDetails c={c} />

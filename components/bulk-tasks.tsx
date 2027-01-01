@@ -8,7 +8,7 @@ import { ArrowRight, AtSign, CalendarDays, CircleHelp, Download, FileSpreadsheet
 import { addTasks, readTasksFile, undoTasks, type BulkItem } from "@/app/bulk-actions";
 import { STATUS_COLORS, STATUS_LABELS, typeLabel } from "@/lib/constants";
 import { fmtDate, fmtNum, fmtWeekday, money } from "@/lib/format";
-import { count } from "@/lib/plural";
+import { count, countObj } from "@/lib/plural";
 import { Bulk, dupKey, MAX_BULK, memberKey, norm, rowErrors, similar, type BulkRow } from "@/lib/quick-tasks";
 import { matches } from "@/lib/search";
 import { normDigits, type FieldErrors } from "@/lib/validation";
@@ -42,7 +42,7 @@ const uuid = () =>
   crypto.randomUUID?.() ??
   "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16));
 /** «إضافة مهمة واحدة»، «إضافة مهمتين»، «إضافة ٥ مهام» */
-const addLabel = (n: number) => `إضافة ${n === 2 ? "مهمتين" : count(n, "task")}`;
+const addLabel = (n: number) => `إضافة ${countObj(n, "task")}`;
 
 export interface Checked {
   row: BulkRow;

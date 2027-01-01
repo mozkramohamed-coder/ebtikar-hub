@@ -63,7 +63,7 @@ export function FilterChips({ base, params, name, options, current, label, count
 }
 
 /** أزرار متلاصقة لاختيار واحد (طريقة العرض مثلًا) */
-export function Segmented({ base, params, name, options, current, label }: { base: string; params: Params; name: string; options: { value: string; label: string; icon?: ReactNode }[]; current: string; label: string }) {
+export function Segmented({ base, params, name, options, current, label }: { base: string; params: Params; name: string; options: { value: string; label: ReactNode; icon?: ReactNode }[]; current: string; label: string }) {
   const { value, go } = useNav(current);
   return (
     <div className="flex shrink-0 rounded-xl border border-line-2 bg-surface p-1" role="group" aria-label={label}>
@@ -75,7 +75,7 @@ export function Segmented({ base, params, name, options, current, label }: { bas
             href={to}
             scroll={false}
             aria-current={value === o.value ? "true" : undefined}
-            className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold whitespace-nowrap transition duration-200 ${value === o.value ? "bg-b-600 text-white" : "text-ink-2 hover:bg-surface-2"}`}
+            className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm sm:px-3 font-semibold whitespace-nowrap transition duration-200 ${value === o.value ? "bg-b-600 text-white" : "text-ink-2 hover:bg-surface-2"}`}
             onClick={(e) => {
               if (!plain(e)) return;
               e.preventDefault();

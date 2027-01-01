@@ -9,7 +9,8 @@ interface T {
   text: string;
   tone: Tone;
   leaving?: boolean;
-  action?: { label: string; run: () => void };
+  /** ms: مدة أطول لزر «تراجع» عن خطوة كبيرة */
+  action?: { label: string; run: () => void; ms?: number };
 }
 
 /** toast("تم الحفظ") من أي مكون؛ يظهر أسفل الشاشة ويختفي وحده. يقبل زر «تراجع». */
@@ -29,7 +30,7 @@ export function Toaster() {
       const d = (e as CustomEvent<Omit<T, "id">>).detail;
       const id = ++seq;
       setItems((x) => [...x.slice(-2), { id, ...d }]);
-      setTimeout(() => drop(id), d.tone === "bad" || d.action ? 6000 : 3200);
+      setTimeout(() => drop(id), d.action?.ms ?? (d.tone === "bad" || d.action ? 6000 : 3200));
     };
     window.addEventListener("eb:toast", add);
     return () => window.removeEventListener("eb:toast", add);
