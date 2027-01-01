@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Bulk, guessType, parseDay, rowErrors, similarClient, type BulkOpts } from "../lib/quick-tasks.ts";
+import { Bulk, guessType, memberKey, notesOf, parseDay, rowErrors, similar, type BulkOpts } from "../lib/quick-tasks.ts";
 
 const [c1, c2, c3, k1] = [1, 2, 3, 4].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
 const today = "2026-12-22"; // ثلاثاء
@@ -94,9 +94,48 @@ test("جدول إكسل: ترتيب الأعمدة حر وصف الإجمالي 
 });
 
 test("اقتراح العميل القريب واختياره", () => {
-  assert.equal(similarClient("متجر ورود", o.clients)?.id, c1);
-  assert.equal(similarClient("ورد", o.clients)?.id, c1);
-  assert.equal(similarClient("شركة النجم", o.clients), null);
+  assert.equal(similar("متجر ورود", o.clients)?.id, c1);
+  assert.equal(similar("ورد", o.clients)?.id, c1);
+  assert.equal(similar("شركة النجم", o.clients), null);
   assert.equal(new Bulk(o, { "متجر ورود": c1 }).text("شعار @متجر ورود 300")[0].client_id, c1);
   assert.equal(guessType("ريلز لشهر يناير"), "video");
+});
+
+const [m1, m2, m3, m4] = [5, 6, 7, 8].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+const withTeam: BulkOpts = { ...o, team: [{ id: m1, name: "أحمد علي" }, { id: m2, name: "منى" }, { id: m3, name: "سالم", hidden: true }, { id: m4, name: "منى" }] };
+
+test("قالب العميل: اسمه فوق العناوين، ولكل مهمة موظفها وتعليماتها", () => {
+  const head = ["المهمة *", "الموظف", "تعليمات للموظف", "الموعد النهائي", "السعر", "ملاحظات خاصة"];
+  const rows = [["العميل", "متجر ورد", "", ""], head, ["تصميم بوستر", "احمد علي", "مقاس A3\nبالعربية", "25/12", "500", "سر"], ["مونتاج", "", "تفاصيل", "", "", "ملاحظة"], ["تصوير", "أنا"]];
+  const r = new Bulk(withTeam).table(rows)!;
+  assert.deepEqual(r.map((x) => [x.line, x.client_id, x.assignee, x.member]), [[3, c1, m1, "أحمد علي"], [4, c1, "", ""], [5, c1, "", ""]]);
+  assert.equal(r[0].brief, "مقاس A3\nبالعربية");
+  assert.equal(r[0].notes, "سر");
+  assert.ok(r.every((x) => !Object.keys(rowErrors(x)).length));
+  assert.equal(notesOf(r[0]), "سر"); // التعليمات تذهب للموظف وحدها
+  assert.equal(notesOf(r[1]), "ملاحظة\nتفاصيل"); // بلا موظف لا تضيع
+});
+
+test("عميل الملف: المعرّف ثم الاسم ثم الصفحة، وخانة الصف تسبقها", () => {
+  const body = [["المهمة", "الموظف"], ["شعار", ""]];
+  const t = (rows: string[][], from?: { file?: string; page?: string }) => new Bulk(withTeam).table(rows, from)![0];
+  assert.equal(t([["العميل", "اسم قديم"], ...body], { file: c2, page: c1 }).client, "مكتب الأفق"); // تغيّر اسم العميل بعد التنزيل
+  assert.equal(t([["العميل", "متجر ورد"], ...body], { file: "محذوف", page: c2 }).client_id, c1);
+  assert.equal(t(body, { page: c2 }).client_id, c2);
+  assert.equal(rowErrors(t(body)).client_id, "اكتب اسم العميل");
+  assert.equal(t([["المهمة", "العميل"], ["شعار", "Blue Agency"]], { file: c2, page: c1 }).client_id, c3);
+});
+
+test("الموظف لا يُخمَّن: غير المعروف والموقوف والمكرر تحتاج قرارًا", () => {
+  const issue = (name: string, alias = {}) => new Bulk(withTeam, alias).table([["المهمة", "العميل", "الموظف"], ["شعار", "متجر ورد", name]])![0];
+  assert.match(rowErrors(issue("أحمد")).assignee, /لا يوجد موظف/);
+  assert.match(rowErrors(issue("سالم")).assignee, /موقوف/);
+  assert.match(rowErrors(issue("منى")).assignee, /أكثر من موظف/);
+  assert.equal(issue("أحمد", { [memberKey("أحمد")]: m1 }).assignee, m1);
+  assert.equal(similar("أحمد", withTeam.team!)?.id, m1);
+});
+
+test("الموظف في النص: بين الفواصل أو في سطر عام", () => {
+  const r = new Bulk(withTeam).text("العميل: متجر ورد\nالموظف: أحمد علي\n- شعار | 500\nتصميم | مكتب الأفق | أحمد علي | غدًا\nالموظف: أنا\n- تقرير");
+  assert.deepEqual(r.map((x) => [x.title, x.client_id, x.assignee]), [["شعار", c1, m1], ["تصميم", c2, m1], ["تقرير", c1, ""]]);
 });

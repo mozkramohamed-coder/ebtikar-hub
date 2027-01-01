@@ -1,16 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { ArrowRight, AtSign, CalendarDays, CircleHelp, Download, FileSpreadsheet, Hash, Keyboard, LayoutTemplate, ListChecks, Loader2, TableProperties, TriangleAlert, Upload, UserPlus } from "lucide-react";
+import { ArrowRight, AtSign, CalendarDays, CircleHelp, Download, FileSpreadsheet, Hash, Keyboard, LayoutTemplate, ListChecks, Loader2, TableProperties, TriangleAlert, Upload, UserPlus, UserRound } from "lucide-react";
 import { addTasks, readTasksFile, undoTasks, type BulkItem } from "@/app/bulk-actions";
 import { STATUS_COLORS, STATUS_LABELS, typeLabel } from "@/lib/constants";
 import { fmtDate, fmtNum, fmtWeekday, money } from "@/lib/format";
 import { count } from "@/lib/plural";
-import { Bulk, dupKey, MAX_BULK, norm, rowErrors, similarClient, type BulkRow } from "@/lib/quick-tasks";
+import { Bulk, dupKey, MAX_BULK, memberKey, norm, rowErrors, similar, type BulkRow } from "@/lib/quick-tasks";
 import { matches } from "@/lib/search";
-import { normDigits } from "@/lib/validation";
+import { normDigits, type FieldErrors } from "@/lib/validation";
+import { hasAmount } from "@/lib/work";
 import { useApp } from "./app-context";
 import { BulkReview } from "./bulk-review";
 import { Alert } from "./form";
@@ -47,15 +49,19 @@ export interface Checked {
   errors: Record<string, string>;
   dup: boolean;
 }
+const without = (issues: FieldErrors, key: string): FieldErrors => Object.fromEntries(Object.entries(issues).filter(([k]) => k !== key));
+/** الموظف يرى العنوان والتعليمات، فننبّه إن كان فيهما مبلغ */
+export const showsMoney = (r: BulkRow) => !!r.assignee && (hasAmount(r.title) || hasAmount(r.brief));
 
-export function BulkTasks({ existing, initialTab, client }: { existing: string[]; initialTab: "text" | "file"; client?: string }) {
+export function BulkTasks({ existing, initialTab, client }: { existing: string[]; initialTab: "text" | "file"; client?: { id: string; name: string } }) {
   const app = useApp();
   const router = useRouter();
   const [tab, setTab] = useState(initialTab);
-  const [text, setText] = useState(client ? `العميل: ${client}\n` : "");
+  const [text, setText] = useState(client ? `العميل: ${client.name}\n` : "");
   const [alias, setAlias] = useState<Record<string, string>>({});
   const [review, setReview] = useState<{ rows: BulkRow[]; from: string } | null>(null);
   const [skipDup, setSkipDup] = useState(true);
+  const [showClient, setShowClient] = useState(false);
   const [error, setError] = useState("");
   const [saving, start] = useTransition();
   const sent = useRef({ key: "", ids: [] as string[] });
@@ -67,7 +73,7 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
   }, [client]);
   const write = (v: string) => {
     setText(v);
-    store.set(v);
+    if (!client) store.set(v); // مسودة صفحة العميل لا تحل محل المسودة العامة
     setError("");
   };
 
@@ -85,6 +91,7 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
   const bad = take.filter((c) => Object.keys(c.errors).length);
   const fresh = new Map(take.filter((c) => !c.row.client_id && c.row.client.trim()).map((c) => [norm(c.row.client), c.row.client]));
   const total = take.reduce((s, c) => s + (c.row.package_id ? 0 : Number(normDigits(c.row.price)) || 0), 0);
+  const staff = new Set(take.map((c) => c.row.assignee).filter(Boolean)).size;
   const tooMany = take.length > MAX_BULK;
 
   /** اختيار عميل مسجل بدل الاسم المكتوب، في كل الصفوف التي تحمله */
@@ -93,6 +100,26 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
     const c = app.clients.find((x) => x.id === id)!;
     setReview({ ...review, rows: review.rows.map((r) => (!r.client_id && norm(r.client) === norm(name) ? { ...r, client: c.name, client_id: id } : r)) });
   };
+
+  /** اختيار موظف بدل اسم غير معروف، في كل الصفوف التي تحمله */
+  const pickMember = (name: string, id: string) => {
+    if (!review) return setAlias((a) => ({ ...a, [memberKey(name)]: id }));
+    const m = app.team.find((x) => x.id === id)!;
+    setReview({ ...review, rows: review.rows.map((r) => (!r.assignee && norm(r.member) === norm(name) ? { ...r, member: m.name, assignee: id, issues: without(r.issues, "assignee") } : r)) });
+  };
+  /** ملف مُلئ لعميل آخر: ينقل كل صفوفه إلى عميل هذه الصفحة، ومعها الباقة إن كانت له باقة بالاسم نفسه */
+  const moveAll = () =>
+    setReview({
+      ...review!,
+      rows: review!.rows.map((r) => {
+        if (r.client_id === client!.id) return r;
+        const k = r.pkg ? app.packages.find((x) => x.client_id === client!.id && norm(x.name) === norm(r.pkg)) : undefined;
+        const issues = without(r.issues, "package_id");
+        if (r.pkg && !k) issues.package_id = `لا توجد باقة باسم «${r.pkg.slice(0, 40)}» لهذا العميل`;
+        return { ...r, client: client!.name, client_id: client!.id, pkg: r.pkg, package_id: k?.id ?? "", issues };
+      }),
+    });
+  const others = review && client ? checked.filter((c) => c.row.client_id !== client.id).length : 0;
 
   const save = () => {
     if (saving || !take.length) return;
@@ -104,25 +131,24 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
       return setError(`${bad.length === 1 ? "مهمة واحدة تحتاج" : `${count(bad.length, "task")} تحتاج`} إلى تعديل قبل الحفظ.`);
     }
     setError("");
-    const plain = take.map(({ row: r }): Omit<BulkItem, "id"> => ({ client: r.client, client_id: r.client_id, package_id: r.package_id, title: r.title, type: r.type, status: r.status, price: r.price, hours: r.hours, due_date: r.due_date, notes: r.notes }));
+    const plain = take.map(({ row: r }): Omit<BulkItem, "id"> => ({ client: r.client, client_id: r.client_id, package_id: r.package_id, title: r.title, type: r.type, status: r.status, price: r.price, hours: r.hours, due_date: r.due_date, notes: r.notes, assignee: r.assignee, brief: r.brief }));
     // المحاولة الثانية لنفس القائمة تحمل المعرّفات نفسها، فلا تتكرر المهام إن كانت الأولى قد وصلت
-    const key = JSON.stringify(plain);
+    const key = JSON.stringify([plain, showClient]);
     if (sent.current.key !== key) sent.current = { key, ids: plain.map(uuid) };
     const { ids } = sent.current;
     start(async () => {
-      const r = await addTasks(plain.map((p, i) => ({ ...p, id: ids[i] }))).catch(() => null);
+      const r = await addTasks(plain.map((p, i) => ({ ...p, id: ids[i] })), showClient).catch(() => null);
       if (!r) return setError("تعذّر الاتصال بالخادم. قائمتك ما زالت هنا؛ تحقق من الشبكة ثم أعد المحاولة.");
       if (r.error) return setError(r.error);
-      store.set("");
-      const n = r.ids.length;
-      toast(n === 1 ? "أُضيفت مهمة واحدة" : n === 2 ? "أُضيفت مهمتان" : `أُضيفت ${count(n, "task")}`, "ok", {
+      if (!client) store.set("");
+      toast(`أُضيفت ${count(r.ids.length, "task")}${r.told ? `، وأُبلغ ${count(r.told, "member")}` : ""}`, "ok", {
         label: "تراجع",
         run: async () => {
           const e = await undoTasks(r.ids, r.clientIds).catch(() => "تعذّر الاتصال. لم يتم التراجع.");
           toast(e ?? "أُلغيت الإضافة", e ? "bad" : "ok");
         },
       });
-      router.push("/tasks");
+      router.push(client ? `/clients/${client.id}` : "/tasks");
     });
   };
 
@@ -137,10 +163,17 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
           </span>
         </label>
       )}
+      {staff > 0 && (
+        <label className="mb-3 flex cursor-pointer items-start gap-2.5 text-sm">
+          <input type="checkbox" checked={showClient} onChange={(e) => setShowClient(e.target.checked)} className="mt-0.5 size-[18px] shrink-0 accent-b-600" />
+          <span>إظهار اسم العميل للموظفين</span>
+        </label>
+      )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <p className="min-w-0 flex-1 text-sm text-ink-2" aria-live="polite">
           <b className="num text-[15px] text-ink">{count(take.length, "task")}</b>
           {total > 0 && <> · <span className="num">{money(total)}</span></>}
+          {staff > 0 && <> · <span>{count(staff, "member")}</span></>}
           {fresh.size > 0 && <> · <span className="font-semibold text-b-700">{count(fresh.size, "newClient")}</span></>}
           {bad.length > 0 && <> · <span className="font-semibold text-bad-ink">{fmtNum(bad.length)} للتعديل</span></>}
         </p>
@@ -178,7 +211,15 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
             <ArrowRight className="size-4" aria-hidden /> رجوع
           </button>
         </div>
-        <BulkReview items={checked} skipDup={skipDup} disabled={saving} onChange={(rows) => (setReview({ ...review, rows }), setError(""))} onUseClient={pickClient} />
+        {others > 0 && (
+          <Alert tone="info">
+            {others === checked.length ? "هذا الملف ليس" : `في الملف ${count(others, "task")} ليست`} لعميل «{client!.name}»، وستُضاف إلى العميل المكتوب في الملف.
+            <button type="button" className="btn btn-secondary btn-sm mt-2 flex max-w-full" disabled={saving} onClick={moveAll}>
+              أضفها كلها إلى {client!.name}
+            </button>
+          </Alert>
+        )}
+        <BulkReview items={checked} skipDup={skipDup} disabled={saving} showClient={!client || others > 0} onUseMember={pickMember} onChange={(rows) => (setReview({ ...review, rows }), setError(""))} onUseClient={pickClient} />
         {rows.length > 0 && summary}
       </div>
     );
@@ -200,7 +241,7 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
         ))}
       </div>
       {tab === "file" ? (
-        <FilePane onRows={(rows, from) => (setReview({ rows, from }), setSkipDup(true), window.scrollTo({ top: 0 }))} />
+        <FilePane client={client} onRows={(rows, from) => (setReview({ rows, from }), setSkipDup(true), window.scrollTo({ top: 0 }))} />
       ) : (
         <>
           <div className="grid items-start gap-4 md:gap-5 lg:grid-cols-2">
@@ -213,7 +254,7 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
               {typed.length ? (
                 <ul className="divide-y divide-line">
                   {checked.slice(0, MAX_BULK).map((c) => (
-                    <Preview key={c.row.line} item={c} skipped={c.dup && skipDup} onUseClient={pickClient} />
+                    <Preview key={c.row.line} item={c} skipped={c.dup && skipDup} onUseClient={pickClient} onUseMember={pickMember} />
                   ))}
                 </ul>
               ) : (
@@ -228,9 +269,10 @@ export function BulkTasks({ existing, initialTab, client }: { existing: string[]
   );
 }
 
-function Preview({ item: { row: r, errors, dup }, skipped, onUseClient }: { item: Checked; skipped: boolean; onUseClient: (name: string, id: string) => void }) {
-  const { clients } = useApp();
-  const near = !r.client_id && r.client ? similarClient(r.client, clients) : null;
+function Preview({ item: { row: r, errors, dup }, skipped, onUseClient, onUseMember }: { item: Checked; skipped: boolean; onUseClient: (name: string, id: string) => void; onUseMember: (name: string, id: string) => void }) {
+  const { clients, team } = useApp();
+  const nearM = !r.assignee && r.member ? similar(r.member, team.filter((m) => !m.hidden)) : null;
+  const near = !r.client_id && r.client ? similar(r.client, clients) : null;
   const errs = Object.values(errors);
   const bad = errs.length > 0 && !skipped;
   return (
@@ -245,6 +287,7 @@ function Preview({ item: { row: r, errors, dup }, skipped, onUseClient }: { item
               {!r.client_id && <Badge className="bg-b-50 text-b-700"><UserPlus className="size-3" aria-hidden /> عميل جديد</Badge>}
             </span>
           )}
+          {r.member && <span className="inline-flex items-center gap-1 font-medium"><UserRound className="size-3.5 text-ink-3" aria-hidden />{r.member}</span>}
           <span>{typeLabel(r.type)}</span>
           {r.status !== "todo" && <Badge className={STATUS_COLORS[r.status]}>{STATUS_LABELS[r.status]}</Badge>}
           {r.due_date && <span className="inline-flex items-center gap-1"><CalendarDays className="size-3.5 text-ink-3" aria-hidden />{fmtWeekday(r.due_date)} {fmtDate(r.due_date)}</span>}
@@ -252,8 +295,11 @@ function Preview({ item: { row: r, errors, dup }, skipped, onUseClient }: { item
           {Number(r.hours) > 0 && !errors.hours && <span className="num">{count(Number(r.hours), "hour")}</span>}
           {dup && <Badge className="bg-warn-bg text-warn-ink">{skipped ? "مسجَّلة من قبل، لن تُضاف" : "مسجَّلة من قبل"}</Badge>}
         </div>
-        {r.notes && <p className="mt-1 text-[13px] break-words text-ink-3">ملاحظات: {r.notes}</p>}
+        {r.brief && <p className="mt-1 text-[13px] break-words whitespace-pre-line text-ink-2">{r.assignee ? "للموظف" : "ملاحظات"}: {r.brief}</p>}
+        {r.notes && <p className="mt-1 text-[13px] break-words whitespace-pre-line text-ink-3">ملاحظات: {r.notes}</p>}
         {near && !skipped && <DidYouMean name={r.client} near={near} onUse={onUseClient} />}
+        {nearM && !skipped && <DidYouMean name={r.member} near={nearM} onUse={onUseMember} />}
+        {!skipped && showsMoney(r) && <MoneyNote />}
         {bad && errs.map((e) => (
           <p key={e} className="mt-1.5 flex items-start gap-1 text-[13px] font-medium text-bad-ink"><TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden /> {e}</p>
         ))}
@@ -261,6 +307,12 @@ function Preview({ item: { row: r, errors, dup }, skipped, onUseClient }: { item
     </li>
   );
 }
+
+export const MoneyNote = () => (
+  <p className="mt-1.5 flex items-start gap-1 text-[13px] font-medium text-warn-ink">
+    <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden /> في العنوان أو التعليمات مبلغ سيراه الموظف. احذفه إن كان يخص حساباتك.
+  </p>
+);
 
 export function DidYouMean({ name, near, onUse }: { name: string; near: { id: string; name: string }; onUse: (name: string, id: string) => void }) {
   return (
@@ -276,7 +328,8 @@ export function DidYouMean({ name, near, onUse }: { name: string; near: { id: st
 
 // ---------- الكتابة ----------
 function Composer({ value, onChange, onSubmit }: { value: string; onChange: (v: string) => void; onSubmit: () => void }) {
-  const { clients, types } = useApp();
+  const { clients, types, team } = useApp();
+  const mate = team.find((m) => !m.hidden)?.name;
   const ref = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
   const live = useMemo(() => clients.filter((c) => !c.hidden), [clients]);
@@ -374,6 +427,7 @@ function Composer({ value, onChange, onSubmit }: { value: string; onChange: (v: 
           <div><b>بالفواصل:</b> العنوان أولًا، ثم أي ترتيب للعميل والسعر والموعد والنوع.<Sample>{`تصميم شعار | ${a} | 2500 | غدًا`}</Sample></div>
           <div><b>بلا فواصل:</b> العميل بعد @ والنوع بعد #، والسعر والموعد في آخر السطر.<Sample>{`تصميم شعار @${a} #تصميم 2500 الخميس`}</Sample></div>
           <div><b>عميل واحد لعدة مهام:</b> اكتبه في سطر وحده، ويسري على ما تحته حتى تكتب غيره. وكذلك الموعد والنوع والباقة والحالة.<Sample>{`العميل: ${a}`}</Sample></div>
+          {mate && <div><b>إسناد لموظف:</b> اكتب اسمه بين الفواصل، أو في سطر وحده ليسري على ما تحته.<Sample>{`تصميم شعار | ${mate} | غدًا`}</Sample><Sample>{`الموظف: ${mate}`}</Sample></div>}
           <div><b>المواعيد:</b> 25/12، 25 ديسمبر، اليوم، غدًا، الخميس، بعد ٣ أيام، نهاية الشهر.</div>
           <div><b>الساعات والحالة:</b> «3 ساعات»، «قيد التنفيذ»، «تم التسليم».</div>
         </dl>
@@ -385,8 +439,9 @@ function Composer({ value, onChange, onSubmit }: { value: string; onChange: (v: 
 const Sample = ({ children }: { children: string }) => <code className="mt-1 block rounded-lg border border-line bg-surface px-3 py-1.5 font-sans text-[13px] break-words text-ink">{children}</code>;
 
 // ---------- الملف ----------
-function FilePane({ onRows }: { onRows: (rows: BulkRow[], from: string) => void }) {
+function FilePane({ client, onRows }: { client?: { id: string; name: string }; onRows: (rows: BulkRow[], from: string) => void }) {
   const app = useApp();
+  const team = app.team.some((m) => !m.hidden);
   const [over, setOver] = useState(false);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
@@ -402,8 +457,8 @@ function FilePane({ onRows }: { onRows: (rows: BulkRow[], from: string) => void 
     start(async () => {
       const fd = new FormData();
       fd.set("file", file);
-      const r = await readTasksFile(fd).catch(() => ({ rows: undefined, error: "تعذّر رفع الملف. تحقق من الشبكة ثم أعد المحاولة." }));
-      const rows = r.rows ? new Bulk(app).table(r.rows) : null;
+      const r: Awaited<ReturnType<typeof readTasksFile>> = await readTasksFile(fd).catch(() => ({ error: "تعذّر رفع الملف. تحقق من الشبكة ثم أعد المحاولة." }));
+      const rows = r.rows ? new Bulk(app).table(r.rows, { file: r.client, page: client?.id }) : null;
       if (!rows) return setError(r.error ?? "تعذّرت قراءة الملف.");
       if (!rows.length) return setError("الملف لا يحتوي على مهام. اكتب مهامك تحت صف العناوين ثم ارفعه.");
       if (rows.length > MAX_BULK) return setError(`في الملف ${count(rows.length, "task")}، والحد الأقصى ${count(MAX_BULK, "task")} في المرة الواحدة. قسّمه على ملفين أو أكثر.`);
@@ -414,14 +469,20 @@ function FilePane({ onRows }: { onRows: (rows: BulkRow[], from: string) => void 
   return (
     <div className="grid items-start gap-4 animate-rise md:gap-5 lg:grid-cols-2">
       <section className="card p-4 md:p-5">
-        <Step n={1} title="نزّل القالب واملأه" />
+        <Step n={1} title={client ? `نزّل قالب ${client.name} واملأه` : "نزّل القالب واملأه"} />
         <p className="mb-4 text-sm leading-7 text-ink-2">
-          كل صف مهمة، والمطلوب فقط عنوان المهمة والعميل. في القالب قوائم جاهزة بعملائك وأنواع مهامك وباقاتك، فتختار بدل أن تكتب.
+          كل صف مهمة، والمطلوب فقط {client ? "عنوانها، فالعميل محدد في القالب" : "عنوان المهمة والعميل"}.{" "}
+          {team ? "اختر أمام كل مهمة الموظف المسؤول عنها، واكتب له التعليمات والموعد، وتصله مهامه فور إضافتها." : "حدّد لكل مهمة موعدها ونوعها وسعرها من قوائم جاهزة."}
         </p>
-        <a href="/api/tasks-template" download className="btn btn-secondary w-full sm:w-auto">
+        <a href={`/api/tasks-template${client ? `?client=${client.id}` : ""}`} download className="btn btn-secondary w-full sm:w-auto">
           <Download className="size-[18px]" aria-hidden /> تنزيل قالب إكسل
         </a>
-        <p className="mt-4 text-[13px] leading-6 text-ink-3">لديك ملف خاص بك؟ يكفي أن يكون فيه صف عناوين به «المهمة» و«العميل»، بأي ترتيب للأعمدة.</p>
+        {!team && (
+          <p className="mt-4 text-[13px] leading-6 text-ink-2">
+            لإسناد المهام من الملف، <Link href="/team?new=1" className="link">أضف موظفيك</Link> أولًا، ثم نزّل القالب لتجد أسماءهم فيه.
+          </p>
+        )}
+        <p className="mt-4 text-[13px] leading-6 text-ink-3">لديك ملف خاص بك؟ يكفي أن يكون فيه صف عناوين به «المهمة» و«{client ? "الموظف" : "العميل"}»، بأي ترتيب للأعمدة.</p>
       </section>
       <section className="card p-4 md:p-5">
         <Step n={2} title="ارفع الملف" />

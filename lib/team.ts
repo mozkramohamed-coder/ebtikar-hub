@@ -3,6 +3,7 @@ import { after } from "next/server";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { fmtDateFull, todayCairo } from "./format";
 import { notify } from "./notify";
+import { count } from "./plural";
 import { supabaseAdmin } from "./supabase/admin";
 import { BUCKET } from "./work";
 
@@ -68,26 +69,41 @@ export async function assignTask(sb: SupabaseClient, taskId: string, a: AssignIn
   after(async () => {
     const { data: t } = await sb.from("tasks").select("title, status, due_date").eq("id", taskId).maybeSingle();
     if (!t || t.status === "done") return;
-    const due = t.due_date ? fmtDateFull(t.due_date) : "بلا موعد محدد";
-    const moved = !isNew && oldDue !== undefined && oldDue !== t.due_date;
-    if (!isNew && !moved) return;
-    await notify({
-      userId: a.assignee!,
-      kind: "assigned",
-      title: isNew ? `مهمة جديدة: ${t.title}` : `تغيّر موعد التسليم: ${t.title}`,
-      body: isNew ? `موعد التسليم: ${due}` : `الموعد الجديد: ${due}`,
-      url: `/my/t/${taskId}`,
-      email: {
-        subject: isNew ? `مهمة جديدة: ${t.title}` : `تغيّر موعد التسليم: ${t.title}`,
-        lines: [
-          { label: "المهمة", value: t.title },
-          { label: "موعد التسليم", value: due },
-        ],
-        cta: "افتح المهمة",
-      },
-    });
+    if (isNew) await notifyAssigned(a.assignee!, [{ id: taskId, title: t.title, due_date: t.due_date }]);
+    else if (oldDue !== undefined && oldDue !== t.due_date) await notifyDue(sb, taskId);
   });
   return null;
+}
+
+const dueText = (d: string | null) => (d ? fmtDateFull(d) : "بلا موعد محدد");
+
+/** يبلّغ الموظف بما أُسند إليه: رسالة واحدة مهما كان عدد المهام */
+export async function notifyAssigned(memberId: string, tasks: { id: string; title: string; due_date: string | null }[], dedupeKey?: string) {
+  const [t] = tasks;
+  if (!t) return;
+  if (tasks.length === 1) {
+    const title = `مهمة جديدة: ${t.title}`;
+    const due = dueText(t.due_date);
+    await notify({ userId: memberId, kind: "assigned", title, body: `موعد التسليم: ${due}`, url: `/my/t/${t.id}`, dedupeKey, email: { subject: title, lines: [{ label: "المهمة", value: t.title }, { label: "موعد التسليم", value: due }], cta: "افتح المهمة" } });
+    return;
+  }
+  const title = `أُسندت إليك ${count(tasks.length, "task")}`;
+  const list = [...tasks].sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"));
+  const SHOWN = 25;
+  await notify({
+    userId: memberId,
+    kind: "assigned",
+    title,
+    body: `${list.slice(0, 3).map((x) => x.title).join("، ")}${list.length > 3 ? " وغيرها" : ""}`,
+    url: "/my",
+    dedupeKey,
+    email: {
+      subject: title,
+      intro: list.length > SHOWN ? `هذه أقربها موعدًا، والباقي في صفحة مهامك.` : "هذه مهامك الجديدة ومواعيد تسليمها.",
+      items: list.slice(0, SHOWN).map((x) => `${x.title}: ${dueText(x.due_date)}`),
+      cta: "افتح مهامي",
+    },
+  });
 }
 
 /** يبلّغ الموظف بتغيّر موعد مهمته. لا يفعل شيئًا إن لم تكن مسندة أو كانت مسلّمة */
@@ -96,7 +112,7 @@ export async function notifyDue(sb: SupabaseClient, taskId: string) {
   const { data } = await sb.from("task_assignments").select("member_id, tasks(title, status, due_date)").eq("task_id", taskId).maybeSingle();
   const t = data?.tasks as unknown as { title: string; status: string; due_date: string | null } | null;
   if (!data || !t || t.status === "done") return;
-  const due = t.due_date ? fmtDateFull(t.due_date) : "بلا موعد محدد";
+  const due = dueText(t.due_date);
   const title = `تغيّر موعد التسليم: ${t.title}`;
   await notify({ userId: data.member_id, kind: "assigned", title, body: `الموعد الجديد: ${due}`, url: `/my/t/${taskId}`, email: { subject: title, lines: [{ label: "المهمة", value: t.title }, { label: "موعد التسليم", value: due }], cta: "افتح المهمة" } });
 }

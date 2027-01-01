@@ -2,7 +2,7 @@ import { BASE_TYPES, STATUS_LABELS, TYPE_LABELS } from "./constants";
 import { addDays, diffDays, monthEnd, monthOf, shiftMonths, validDate } from "./format";
 import { normAr } from "./search";
 import type { TaskStatus } from "./types";
-import { fieldErrors, normDigits, taskSchema, toLatinDigits, type FieldErrors } from "./validation";
+import { fieldErrors, normDigits, taskFormSchema, toLatinDigits, type FieldErrors } from "./validation";
 
 /**
  * قراءة المهام من نص مكتوب أو من جدول إكسل، بقواعد ثابتة فقط (بلا ذكاء اصطناعي):
@@ -18,11 +18,14 @@ interface Opt {
   id: string;
   name: string;
   client_id?: string;
+  hidden?: boolean;
 }
 export interface BulkOpts {
   clients: Opt[];
   packages: Opt[];
   types: string[];
+  /** الموظفون؛ الموقوف ومن لم يقبل دعوته hidden */
+  team?: Opt[];
   today: string;
 }
 
@@ -35,6 +38,11 @@ export interface BulkRow {
   client_id: string;
   pkg: string;
   package_id: string;
+  /** اسم الموظف كما كُتب؛ assignee فارغ يعني أن المهمة لك */
+  member: string;
+  assignee: string;
+  /** ما يراه الموظف. أما notes فلا يراها */
+  brief: string;
   type: string;
   status: TaskStatus;
   price: string;
@@ -160,18 +168,20 @@ const hoursOf = (raw: string): string | null => {
 };
 
 // ---------- الحقول المسمّاة وأعمدة الجدول ----------
-type Key = "title" | "client" | "type" | "status" | "price" | "hours" | "due" | "pkg" | "notes";
+type Key = "title" | "client" | "member" | "brief" | "type" | "status" | "price" | "hours" | "due" | "pkg" | "notes";
 const KEYS = dict<Key>();
 const KEY_NAMES: Record<Key, string[]> = {
   title: ["المهمة", "مهمة", "عنوان المهمة", "العنوان", "اسم المهمة", "التاسك", "تاسك", "task", "title"],
   client: ["العميل", "عميل", "اسم العميل", "client"],
+  member: ["الموظف", "موظف", "اسم الموظف", "المسؤول", "المنفذ", "المسؤول عن التنفيذ", "employee", "assignee"],
+  brief: ["تعليمات للموظف", "تعليمات الموظف", "التعليمات", "تعليمات", "المطلوب", "brief"],
   type: ["النوع", "نوع", "نوع المهمة", "type"],
   status: ["الحالة", "حالة", "status"],
   price: ["السعر", "سعر", "المبلغ", "price"],
   hours: ["الساعات", "ساعات", "الساعات المتوقعة", "عدد الساعات", "hours"],
   due: ["الموعد", "موعد", "الموعد النهائي", "موعد التسليم", "التسليم", "due", "due date", "deadline"],
   pkg: ["الباقة", "باقة", "package"],
-  notes: ["ملاحظات", "ملاحظة", "الملاحظات", "notes"],
+  notes: ["ملاحظات", "ملاحظة", "الملاحظات", "ملاحظات خاصة", "ملاحظات خاصة بك", "notes"],
 };
 for (const [k, names] of Object.entries(KEY_NAMES)) for (const n of names) KEYS[norm(n).toLowerCase()] = k as Key;
 const keyOf = (s: string): Key | undefined => {
@@ -185,19 +195,24 @@ const keyed = (seg: string): [Key, string] | null => {
 };
 
 // ---------- بناء الصف ----------
-type Draft = Partial<Record<Key, string>> & { issues?: FieldErrors };
+type Draft = Partial<Record<Key, string>> & { issues?: FieldErrors; client_id?: string };
+/** مفتاح اسم موظف في قاموس البدائل، حتى لا يختلط بعميل يحمل الاسم نفسه */
+export const memberKey = (name: string) => `موظف:${norm(name)}`;
+const MINE = set("أنا", "انا", "بدون", "-");
 
 export class Bulk {
   private clients: Map<string, Opt>;
+  private members = new Map<string, Opt[]>();
   private types: Map<string, string>;
   private alias: Record<string, string>;
   constructor(
     private o: BulkOpts,
-    /** اسم كما كُتب ← معرّف العميل الذي اختاره المستخدم بدلًا منه */
+    /** اسم كما كُتب ← معرّف العميل أو الموظف الذي اختاره المستخدم بدلًا منه */
     alias: Record<string, string> = {},
   ) {
     this.alias = Object.assign(dict<string>(), alias);
     this.clients = new Map(o.clients.map((c) => [norm(c.name), c]));
+    for (const m of o.team ?? []) this.members.set(norm(m.name), [...(this.members.get(norm(m.name)) ?? []), m]);
     this.types = new Map([...Object.entries(TYPES), ...o.types.map((t) => [norm(TYPE_LABELS[t] ?? t), t] as [string, string])]);
   }
 
@@ -214,7 +229,7 @@ export class Bulk {
       const s = v ? STATUS[norm(v)] : "todo";
       if (!s) issue("status", `الحالة «${v.slice(0, 40)}» غير معروفة`);
       d.status = s ?? "todo";
-    } else if (k === "type") d.type = this.type(v) ?? v;
+    } else if (k === "type") d.type = this.type(v) ?? v.replace(/\s+/g, " ");
     else if (k === "price") d.price = priceOf(v)?.v ?? v;
     else if (k === "hours") d.hours = hoursOf(v) ?? priceOf(v)?.v ?? v;
     else d[k] = v;
@@ -290,13 +305,16 @@ export class Bulk {
     const issues: FieldErrors = { ...d.issues };
     const title = (d.title ?? "").replace(/\s+/g, " ").trim();
     let client = (d.client ?? "").replace(/\s+/g, " ").trim();
-    const id = this.alias[norm(client)] ?? this.clients.get(norm(client))?.id ?? "";
+    const id = d.client_id ?? this.alias[norm(client)] ?? this.clients.get(norm(client))?.id ?? "";
     if (id) client = this.o.clients.find((c) => c.id === id)?.name ?? client;
     const pkg = (d.pkg ?? "").trim();
     const package_id = pkg && id ? (this.o.packages.find((k) => k.client_id === id && norm(k.name) === norm(pkg))?.id ?? "") : "";
     if (pkg && !package_id) issues.package_id = client ? `لا توجد باقة باسم «${pkg.slice(0, 40)}» لهذا العميل` : "حدد العميل لتُعرف الباقة";
+    const { member, assignee, issue } = this.member(d.member);
+    if (issue) issues.assignee = issue;
     return {
-      line, title, client, client_id: id, pkg, package_id,
+      line, title, client, client_id: id, pkg, package_id, member, assignee,
+      brief: (d.brief ?? "").trim(),
       type: d.type || guessType(title),
       status: (d.status as TaskStatus) || "todo",
       price: package_id ? "" : (d.price ?? ""),
@@ -305,6 +323,18 @@ export class Bulk {
       notes: (d.notes ?? "").trim(),
       issues,
     };
+  }
+
+  /** الإسناد لا يُخمَّن: اسم غير مطابق تمامًا يُراجعه المستخدم، فلا تصل المهمة إلى غير صاحبها */
+  private member(raw = ""): { member: string; assignee: string; issue?: string } {
+    const name = raw.replace(/\s+/g, " ").trim();
+    if (!name || MINE.has(norm(name))) return { member: "", assignee: "" };
+    const hits = this.members.get(norm(name)) ?? [];
+    const live = hits.filter((m) => !m.hidden);
+    const id = this.alias[memberKey(name)] ?? (live.length === 1 ? live[0].id : "");
+    if (id) return { member: this.o.team?.find((m) => m.id === id)?.name ?? name, assignee: id };
+    const q = `«${name.slice(0, 40)}»`;
+    return { member: name, assignee: "", issue: live.length ? `لديك أكثر من موظف باسم ${q}. اختر المقصود` : hits.length ? `${q} موقوف أو لم يقبل دعوتك بعد` : `لا يوجد موظف باسم ${q}` };
   }
 
   text(text: string): BulkRow[] {
@@ -345,6 +375,7 @@ export class Bulk {
           const left = this.inline(seg, d, false);
           if (left) unknown.push(left);
         } else if (d.client === undefined && (this.clients.has(norm(seg)) || norm(seg) in this.alias)) d.client = seg;
+        else if (d.member === undefined && this.members.has(norm(seg))) d.member = seg;
         else if (!this.take(d, seg)) unknown.push(seg);
       });
       if (unknown.length && !d.client && !base.client) d.client = unknown.shift();
@@ -357,14 +388,21 @@ export class Bulk {
     return out;
   }
 
-  /** جدول بصف عناوين. null = لا يوجد عمود للمهمة مع عمود آخر معروف */
-  table(rows: string[][]): BulkRow[] | null {
+  /**
+   * جدول بصف عناوين. null = لا يوجد عمود للمهمة مع عمود آخر معروف.
+   * عميل الصف من خانته، وإلا فصاحب القالب: file معرّفه المحفوظ في الملف، ثم اسمه فوق العناوين، ثم page الذي رُفع الملف من صفحته.
+   */
+  table(rows: string[][], from: { file?: string; page?: string } = {}): BulkRow[] | null {
     const h = rows.slice(0, 20).findIndex((r) => {
       const ks = r.map(keyOf);
       return ks.includes("title") && ks.some((k) => k && k !== "title");
     });
     if (h < 0) return null;
     const cols = rows[h].map(keyOf);
+    const known = (id?: string) => this.o.clients.find((c) => c.id === id);
+    const top = rows.slice(0, h).map((r) => r.map((c) => (c ?? "").trim()).filter(Boolean)).find((r) => r.length > 1 && keyOf(r[0]) === "client")?.[1];
+    const owner = known(from.file) ?? (top ? undefined : known(from.page));
+    const base: Draft = owner ? { client: owner.name, client_id: owner.id } : { client: top };
     const out: BulkRow[] = [];
     rows.slice(h + 1).forEach((r, i) => {
       const cells = r.map((c) => (c ?? "").trim());
@@ -373,7 +411,7 @@ export class Bulk {
       cols.forEach((k, j) => {
         if (k && cells[j] && d[k] === undefined) this.put(d, k, cells[j]);
       });
-      out.push(this.build(d, h + i + 2));
+      out.push(this.build(d.client === undefined ? { ...base, ...d } : d, h + i + 2));
     });
     return out;
   }
@@ -382,9 +420,12 @@ export class Bulk {
 // ---------- الفحص ----------
 const ANY_ID = "00000000-0000-4000-8000-000000000000";
 
+/** التعليمات تُحفظ مع الإسناد. مهمة بلا موظف تنتقل تعليماتها إلى ملاحظاتها حتى لا تضيع */
+export const notesOf = (r: { assignee: string; brief: string; notes: string }) => (r.assignee ? r.notes : [r.notes, r.brief].map((s) => s.trim()).filter(Boolean).join("\n"));
+
 /** نفس قواعد نموذج المهمة، مع السماح بعميل جديد بالاسم */
 export function rowErrors(r: BulkRow): FieldErrors {
-  const p = taskSchema.safeParse({ ...r, client_id: r.client_id || (r.client.trim() ? ANY_ID : "") });
+  const p = taskFormSchema.safeParse({ ...r, notes: notesOf(r), client_id: r.client_id || (r.client.trim() ? ANY_ID : "") });
   const e = p.success ? {} : fieldErrors(p.error);
   if (!r.client_id && !r.client.trim()) e.client_id = "اكتب اسم العميل";
   else if (!r.client_id && r.client.trim().length > 80) e.client_id = "اسم العميل طويل جدًا";
@@ -403,8 +444,8 @@ function distance(a: string, b: string): number {
   return prev[b.length];
 }
 
-/** عميل مسجل اسمه قريب مما كُتب: خطأ إملائي أو جزء من الاسم */
-export function similarClient(name: string, clients: Opt[]): Opt | null {
+/** عميل أو موظف مسجل اسمه قريب مما كُتب: خطأ إملائي أو جزء من الاسم */
+export function similar(name: string, clients: Opt[]): Opt | null {
   const n = norm(name);
   if (n.length < 3) return null;
   let best: { c: Opt; d: number } | null = null;

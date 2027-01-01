@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { ArrowRight, Banknote, FileText, HandCoins, ListChecks, Phone, PiggyBank, ReceiptText, Wallet } from "lucide-react";
+import { ArrowRight, Banknote, FileSpreadsheet, FileText, HandCoins, ListChecks, Phone, PiggyBank, ReceiptText, Wallet } from "lucide-react";
 import { getData } from "@/lib/data";
 import { PKG_PREFIX } from "@/lib/balance";
 import { METHOD_LABELS } from "@/lib/constants";
@@ -51,6 +51,7 @@ export default async function ClientPage({ params, searchParams }: P) {
   const waText = l.remaining > 0 ? duesText(c.name, dues, l.remaining, d.profile?.business_name) : null;
   const subs = dueSubscriptions([c], pkgs, d.today).map((x) => ({ id: x.id, name: x.name, fee: x.monthly_fee ?? 0 }));
 
+  const bulkHref = `/tasks/bulk?client=${id}&tab=file`;
   const overview = () => (
     <>
       <Stats>
@@ -76,14 +77,17 @@ export default async function ClientPage({ params, searchParams }: P) {
 
       <div className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
         <AddButton kind="task" defaults={{ client: id }} />
+        <Link href={bulkHref} className="btn btn-secondary">
+          <FileSpreadsheet className="size-[18px]" aria-hidden /> مهام من ملف
+        </Link>
         <AddButton kind="payment" className="btn btn-secondary" defaults={{ client: id }} />
         <AddButton kind="package" className="btn btn-secondary" defaults={{ client: id }} />
-        <Link href={`/reports?client=${id}&period=all`} className="btn btn-secondary">
+        <Link href={`/reports?client=${id}&period=all`} className={`btn btn-secondary ${dues.length ? "" : "max-sm:col-span-2"}`}>
           <FileText className="size-[18px]" aria-hidden /> كشف حساب
         </Link>
         {dues.length > 0 && (
-          <Link href={`/clients/${id}/invoice`} className="btn btn-secondary max-sm:col-span-2">
-            <ReceiptText className="size-[18px]" aria-hidden /> كشف مستحقات للعميل
+          <Link href={`/clients/${id}/invoice`} className="btn btn-secondary">
+            <ReceiptText className="size-[18px]" aria-hidden /> كشف مستحقات<span className="max-sm:hidden"> للعميل</span>
           </Link>
         )}
       </div>
@@ -106,7 +110,7 @@ export default async function ClientPage({ params, searchParams }: P) {
               )}
             </>
           ) : (
-            <Empty icon={ListChecks} title="لا مهام لهذا العميل بعد" action={<AddButton kind="task" className="btn btn-soft" defaults={{ client: id }} />} />
+            <Empty icon={ListChecks} title="لا مهام لهذا العميل بعد" text="أضفها واحدة واحدة، أو املأ قالب إكسل وارفعه مرة واحدة." action={<div className="flex flex-wrap justify-center gap-2"><AddButton kind="task" className="btn btn-soft" defaults={{ client: id }} /><Link href={bulkHref} className="btn btn-secondary"><FileSpreadsheet className="size-[18px]" aria-hidden /> مهام من ملف</Link></div>} />
           )}
         </Section>
 
