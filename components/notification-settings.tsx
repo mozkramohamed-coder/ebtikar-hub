@@ -22,7 +22,7 @@ function Toggle({ on, onChange, label, hint, icon: Icon }: { on: boolean; onChan
   );
 }
 
-export function NotificationSettings({ initial }: { initial: { notify_email: boolean; notify_push: boolean; daily_digest_hour: number } }) {
+export function NotificationSettings({ initial, employee = false }: { employee?: boolean; initial: { notify_email: boolean; notify_push: boolean; daily_digest_hour: number } }) {
   const [prefs, setPrefs] = useState(initial);
   const [, start] = useTransition();
   const [device, setDevice] = useState<"unsupported" | "not-ready" | "ios-install" | "off" | "on" | "denied" | null>(null);
@@ -113,8 +113,8 @@ export function NotificationSettings({ initial }: { initial: { notify_email: boo
         </div>
       </div>
       <div className="divide-y divide-line">
-        <Toggle icon={BellRing} label="الإشعارات الفورية" hint="المهام المتأخرة، المواعيد قبلها بساعة، الدفعات الجديدة." on={prefs.notify_push} onChange={(v) => update({ notify_push: v })} />
-        <Toggle icon={Mail} label="ملخص يومي بالبريد" hint="رسالة صباحية بمهام اليوم والمتأخرات والمستحقات. تنبيهات الأمان تُرسل دائمًا." on={prefs.notify_email} onChange={(v) => update({ notify_email: v })} />
+        <Toggle icon={BellRing} label="الإشعارات الفورية" hint={employee ? "المهام الجديدة، وطلبات التعديل، والمواعيد." : "المهام المتأخرة، والمواعيد قبلها بساعة، وتسليمات الموظفين."} on={prefs.notify_push} onChange={(v) => update({ notify_push: v })} />
+        <Toggle icon={Mail} label={employee ? "رسائل البريد" : "ملخص يومي بالبريد"} hint={employee ? "نسخة من التنبيهات على بريدك. تنبيهات الأمان تُرسل دائمًا." : "رسالة صباحية بمهام اليوم والمتأخرات والمستحقات. تنبيهات الأمان تُرسل دائمًا."} on={prefs.notify_email} onChange={(v) => update({ notify_email: v })} />
         <label className="flex items-center gap-3 py-3">
           <span className="flex-1 font-semibold">وقت الملخص اليومي</span>
           <select className="field-input h-10 w-32" value={prefs.daily_digest_hour} onChange={(e) => update({ daily_digest_hour: Number(e.target.value) })}>

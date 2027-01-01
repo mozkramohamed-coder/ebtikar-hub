@@ -6,11 +6,12 @@ import { ActionForm, Field, Input, Select, Submit, Textarea } from "../form";
 import { STATUS_LABELS, STATUS_ORDER, typeLabel } from "@/lib/constants";
 import { toast } from "../toast";
 import type { Task } from "@/lib/types";
+import { AssignFields } from "./assign-form";
 import { useApp } from "../app-context";
 import type { FormDefaults } from "../form-host";
 
 export function TaskForm({ task, copy = false, defaults, onDone }: { task?: Task; copy?: boolean; defaults?: FormDefaults; onDone?: () => void }) {
-  const { clients, packages, types } = useApp();
+  const { clients, packages, types, team } = useApp();
   const editing = task && !copy;
   const [client, setClient] = useState(task?.client_id ?? defaults?.client ?? "");
   const [pkg, setPkg] = useState(task?.package_id ?? defaults?.pkg ?? "");
@@ -97,6 +98,7 @@ export function TaskForm({ task, copy = false, defaults, onDone }: { task?: Task
       <Field name="notes" label="ملاحظات">
         <Textarea name="notes" defaultValue={task?.notes ?? ""} placeholder="تفاصيل، روابط، ملاحظات العميل…" />
       </Field>
+      {(team.length > 0 || task?.assignment) && <AssignFields assignment={task?.assignment} />}
       <div className="sheet-footer">
         <Submit className="btn btn-primary w-full">{editing ? "حفظ التعديلات" : "إضافة المهمة"}</Submit>
       </div>

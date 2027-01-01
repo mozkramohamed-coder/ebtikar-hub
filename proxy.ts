@@ -28,6 +28,8 @@ export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const isPublic = PUBLIC.some((p) => path === p || path.startsWith(`${p}/`));
 
+  const isEmployee = user?.app_metadata?.role === "employee";
+
   const redirect = (to: string, keepNext = false) => {
     const u = request.nextUrl.clone();
     u.pathname = to;
@@ -50,6 +52,16 @@ export async function proxy(request: NextRequest) {
     const needsMfa = aal?.nextLevel === "aal2" && aal.currentLevel !== "aal2";
     if (needsMfa && isApi) return NextResponse.json({ error: "أكمل التحقق بخطوتين أولًا." }, { status: 403 });
     if (needsMfa && path !== "/mfa" && !path.startsWith("/auth")) return redirect("/mfa");
+    if (!needsMfa && isEmployee) {
+      // حساب الموظف: قسمه فقط. الدور في app_metadata، ولا يستطيع المستخدم تعديله.
+      if (isApi) return path.startsWith("/api/push/") ? response : NextResponse.json({ error: "غير مسموح." }, { status: 403 });
+      const entry = path === "/login" || path === "/register";
+      if ((isPublic && !entry) || path === "/reset" || path === "/stopped") return response;
+      if (user.app_metadata?.temp_password) return path === "/my/password" ? response : redirect("/my/password");
+      if ((path === "/my" || path.startsWith("/my/")) && path !== "/my/password") return response;
+      return redirect(path === "/settings" ? "/my/account" : path === "/notifications" ? "/my/notifications" : "/my");
+    }
+    if (!needsMfa && (path === "/my" || path.startsWith("/my/") || path === "/stopped")) return redirect("/");
     if (!needsMfa && (path === "/login" || path === "/register" || path === "/mfa")) return redirect("/");
   }
   return response;

@@ -28,6 +28,23 @@ export interface Task {
   notes: string | null;
   created_at: string;
   completed_at: string | null;
+  /** الموظف المسؤول، إن أُسندت المهمة لأحد */
+  assignment?: Assignment;
+}
+
+export interface Assignment {
+  member_id: string;
+  name: string;
+  brief: string | null;
+  show_client: boolean;
+}
+
+export interface Member {
+  id: string;
+  name: string;
+  email: string;
+  active: boolean;
+  created_at: string;
 }
 
 export interface Package {

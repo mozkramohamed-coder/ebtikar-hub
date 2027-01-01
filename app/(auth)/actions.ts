@@ -1,8 +1,9 @@
 "use server";
 
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type User } from "@supabase/supabase-js";
 
 import { redirect } from "next/navigation";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 import { siteUrl } from "@/lib/env";
 import { safeNext } from "@/lib/safe-next";
@@ -16,16 +17,21 @@ export async function login(_: ActionState, fd: FormData): Promise<ActionState> 
   const parsed = loginSchema.safeParse(formObject(fd));
   if (!parsed.success) return { errors: fieldErrors(parsed.error), values };
   const sb = await supabaseServer();
-  const { error } = await sb.auth.signInWithPassword(parsed.data);
+  const { data, error } = await sb.auth.signInWithPassword(parsed.data);
   if (error) {
     if (error.code === "email_not_confirmed") redirect(`/verify?email=${encodeURIComponent(parsed.data.email)}`);
     if (error.status === 429 || error.code === "over_request_rate_limit")
       return { message: "محاولات كثيرة متتالية. انتظر دقيقة ثم حاول مرة أخرى.", values };
+    if (error.code === "user_banned") return { message: "هذا الحساب موقوف. تواصل مع صاحب العمل.", values };
     // رسالة واحدة للحالتين حتى لا نكشف وجود الحساب
     return { message: "البريد الإلكتروني أو كلمة المرور غير صحيحة.", values, errors: { password: " " } };
   }
-  redirect(safeNext(fd.get("next")));
+  const next = safeNext(fd.get("next"));
+  redirect(data.user.app_metadata?.role === "employee" ? employeeHome(data.user, next) : next);
 }
+
+/** وجهة الموظف بعد الدخول: كلمة المرور أولًا إن كانت مؤقتة، ثم الصفحة التي طلبها من قسمه */
+const employeeHome = (u: User, next = "/my") => (u.app_metadata?.temp_password ? "/my/password" : /^\/my(\/|\?|$)/.test(next) ? next : "/my");
 
 export async function register(_: ActionState, fd: FormData): Promise<ActionState> {
   const values = formObject(fd);
@@ -87,6 +93,7 @@ export async function resetPassword(_: ActionState, fd: FormData): Promise<Actio
     if (error.code === "insufficient_aal") return { message: "أكمل التحقق بخطوتين أولًا ثم أعد المحاولة." };
     return { message: "تعذّر تغيير كلمة المرور. حاول مرة أخرى." };
   }
+  await clearTemp(user);
   notifyLater({
     userId: user.id,
     kind: "security",
@@ -101,7 +108,37 @@ export async function resetPassword(_: ActionState, fd: FormData): Promise<Actio
       cta: "مراجعة إعدادات الأمان",
     },
   });
-  redirect("/?toast=password");
+  redirect(user.app_metadata?.role === "employee" ? "/my" : "/?toast=password");
+}
+
+/** أول دخول للموظف: يستبدل كلمة المرور المؤقتة بكلمة يختارها */
+export async function firstPassword(_: ActionState, fd: FormData): Promise<ActionState> {
+  const parsed = resetSchema.safeParse(formObject(fd));
+  if (!parsed.success) return { errors: fieldErrors(parsed.error) };
+  const sb = await supabaseServer();
+  const {
+    data: { user },
+  } = await sb.auth.getUser();
+  if (!user?.email || !user.app_metadata?.temp_password) return { message: "انتهت الجلسة. سجّل الدخول مرة أخرى." };
+  const { password } = parsed.data;
+  const probe = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const same = await probe.auth.signInWithPassword({ email: user.email, password });
+  if (!same.error) {
+    await probe.auth.signOut({ scope: "local" });
+    return { errors: { password: "اختر كلمة مرور مختلفة عن المؤقتة." } };
+  }
+  // كلمة المرور والعلامة معًا في طلب واحد: إما أن يتغيرا كلاهما أو لا يتغير شيء
+  const { error } = await supabaseAdmin().auth.admin.updateUserById(user.id, { password, app_metadata: { ...user.app_metadata, temp_password: false } });
+  if (error) return error.code === "weak_password" ? { errors: { password: "كلمة المرور ضعيفة أو شائعة. اختر كلمة أقوى." } } : { message: "تعذّر حفظ كلمة المرور. حاول مرة أخرى." };
+  // تغييرها من الخادم ينهي الجلسات المفتوحة، فنبدأ جلسة جديدة
+  const again = await sb.auth.signInWithPassword({ email: user.email, password });
+  redirect(again.error ? "/login" : "/my");
+}
+
+/** الموظف الذي استعاد كلمته من البريد لا يُطلب منه تغييرها مرة أخرى */
+async function clearTemp(user: User) {
+  if (!user.app_metadata?.temp_password || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+  await supabaseAdmin().auth.admin.updateUserById(user.id, { app_metadata: { ...user.app_metadata, temp_password: false } });
 }
 
 export async function logout() {

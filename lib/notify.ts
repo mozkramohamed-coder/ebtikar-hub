@@ -51,7 +51,7 @@ export async function notify(n: Notice): Promise<{ created: boolean; pushed: num
     const { data: row, error } = await db
       .from("notifications")
       .upsert(
-        { owner_id: n.userId, kind: n.kind, title: n.title, body: n.body ?? null, url: n.url ?? "/notifications", dedupe_key: n.dedupeKey ?? null },
+        { owner_id: n.userId, kind: n.kind, title: n.title.slice(0, 160), body: n.body?.slice(0, 600) ?? null, url: n.url ?? "/notifications", dedupe_key: n.dedupeKey ?? null },
         { onConflict: "owner_id,dedupe_key", ignoreDuplicates: true },
       )
       .select("id")

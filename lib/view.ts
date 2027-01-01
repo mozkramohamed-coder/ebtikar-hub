@@ -22,6 +22,7 @@ export function appOpts(d: Data): AppOpts {
     packages: d.packages.map((k) => ({ id: k.id, name: k.name, client_id: k.client_id, hidden: k.status === "done" || undefined })),
     types: allTypes(d.tasks),
     dues,
+    team: (d.team ?? []).map((m) => ({ id: m.id, name: m.name, hidden: !m.active || undefined })),
     today: d.today,
   };
 }

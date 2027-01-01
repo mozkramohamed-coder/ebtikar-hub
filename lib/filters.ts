@@ -13,6 +13,7 @@ export interface TaskFilter {
   status: string;
   type?: string;
   client?: string;
+  member?: string;
   pay: string;
   q?: string;
 }
@@ -24,6 +25,7 @@ export function parseTaskFilter(sp: SP): TaskFilter {
     status: status === "all" || STATUS_ORDER.includes(status as TaskStatus) ? status : "open",
     type: one(sp, "type"),
     client: one(sp, "client"),
+    member: one(sp, "member"),
     pay: pay === "owes" || pay === "paid" ? pay : "all",
     q: one(sp, "q")?.trim().slice(0, 80) || undefined,
   };
@@ -36,6 +38,7 @@ export function filterTasks(d: Data, f: TaskFilter): Task[] {
       if (f.status === "open" ? t.status === "done" : f.status !== "all" && t.status !== (f.status as TaskStatus)) return false;
       if (f.type && t.type !== f.type) return false;
       if (f.client && t.client_id !== f.client) return false;
+      if (f.member && t.assignment?.member_id !== f.member) return false;
       if (f.q && !matches(`${t.title} ${d.clientMap.get(t.client_id)?.name ?? ""} ${t.notes ?? ""}`, f.q)) return false;
       const rem = d.ledgers.get(t.client_id)?.taskRemaining.get(t.id) ?? 0;
       if (f.pay === "owes" && !(rem > 0)) return false;
@@ -53,6 +56,7 @@ export function taskFilterQuery(f: TaskFilter): string {
   const q = new URLSearchParams({ status: f.status, pay: f.pay });
   if (f.type) q.set("type", f.type);
   if (f.client) q.set("client", f.client);
+  if (f.member) q.set("member", f.member);
   if (f.q) q.set("q", f.q);
   return q.toString();
 }

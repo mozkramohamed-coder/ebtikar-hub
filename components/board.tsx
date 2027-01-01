@@ -8,7 +8,7 @@ import { fmtNum } from "@/lib/format";
 import type { Task, TaskStatus } from "@/lib/types";
 import { openForm } from "./form-host";
 import { Menu } from "./menu";
-import { changeStatus, DueLabel, STATUS_ICON, StatusMenu, taskMenu } from "./task-row";
+import { Assignee, changeStatus, DueLabel, STATUS_ICON, StatusMenu, taskMenu } from "./task-row";
 
 export interface BoardTask {
   task: Task;
@@ -88,6 +88,7 @@ export function Board({ items, today, doneHref }: { items: BoardTask[]; today: s
                     <span className="max-w-full truncate">{client}</span>
                     <span>{typeLabel(t.type)}</span>
                     <DueLabel task={t} today={today} />
+                    <Assignee task={t} />
                   </p>
                   <div className="mt-3 flex items-center justify-between gap-2">
                     <StatusMenu task={t} />

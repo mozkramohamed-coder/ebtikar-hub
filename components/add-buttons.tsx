@@ -3,16 +3,18 @@
 import { Pencil, Plus } from "lucide-react";
 import { openForm, type FormDefaults, type FormKind, type FormReq } from "./form-host";
 
-const LABELS: Record<FormKind, string> = {
+type AddKind = Exclude<FormKind, "assign" | "creds">;
+const LABELS: Record<AddKind, string> = {
   task: "مهمة جديدة",
   payment: "تسجيل دفعة",
   client: "عميل جديد",
   package: "باقة جديدة",
   expense: "مصروف جديد",
   appointment: "موعد جديد",
+  member: "إضافة موظف",
 };
 
-export function AddButton({ kind, label, className = "btn btn-primary", defaults, icon = true }: { kind: FormKind; label?: string; className?: string; defaults?: FormDefaults; icon?: boolean }) {
+export function AddButton({ kind, label, className = "btn btn-primary", defaults, icon = true }: { kind: AddKind; label?: string; className?: string; defaults?: FormDefaults; icon?: boolean }) {
   return (
     <button type="button" className={className} onClick={() => openForm({ kind, defaults })}>
       {icon && <Plus className="size-[18px]" aria-hidden />} {label ?? LABELS[kind]}

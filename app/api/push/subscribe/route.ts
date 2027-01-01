@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 
 const Sub = z.object({
@@ -18,8 +19,9 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_subscription" }, { status: 400 });
   const ua = req.headers.get("user-agent") ?? "";
   const device = /iPhone|iPad/.test(ua) ? "iPhone / iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : "جهاز آخر";
-  // لو الجهاز كان مسجلًا لحساب آخر على نفس المتصفح نحذفه أولًا (RLS تمنع تعديل صف غيرك)
-  await sb.from("push_subscriptions").delete().eq("endpoint", parsed.data.endpoint);
+  // لو الجهاز كان مسجلًا لحساب آخر على نفس المتصفح ننقله لهذا الحساب، وإلا وصلته إشعارات غيره.
+  // RLS تخفي صف الحساب الآخر، فالحذف بصلاحية الخادم إن توفرت.
+  await (process.env.SUPABASE_SERVICE_ROLE_KEY ? supabaseAdmin() : sb).from("push_subscriptions").delete().eq("endpoint", parsed.data.endpoint);
   const { error } = await sb.from("push_subscriptions").insert({
     endpoint: parsed.data.endpoint,
     p256dh: parsed.data.keys.p256dh,

@@ -1,0 +1,56 @@
+"use client";
+
+import { EllipsisVertical, KeyRound, ListChecks, Trash2, UserCheck, UserX } from "lucide-react";
+import { deleteMember, resetMember, setMemberActive } from "@/app/team-actions";
+import type { Member } from "@/lib/types";
+import { openForm } from "./form-host";
+import { Menu } from "./menu";
+import { confirm } from "./modal";
+import { toast } from "./toast";
+
+const OFFLINE = "تعذّر الاتصال. لم يتغير شيء.";
+
+export function MemberMenu({ m }: { m: Member }) {
+  const toggle = async () => {
+    if (m.active && !(await confirm({ title: "إيقاف الحساب؟", text: `لن يستطيع ${m.name} الدخول أو رؤية مهامه حتى تعيد تفعيله. تبقى المهام والتسليمات كما هي.`, confirmLabel: "إيقاف" }))) return;
+    const e = await setMemberActive(m.id, !m.active).catch(() => OFFLINE);
+    toast(e ?? (m.active ? "أُوقف الحساب" : "أُعيد تفعيل الحساب"), e ? "bad" : "ok");
+  };
+  return (
+    <Menu
+      label={`خيارات ${m.name}`}
+      items={[
+        { label: "مهامه المفتوحة", icon: ListChecks, href: `/tasks?member=${m.id}` },
+        {
+          label: "كلمة مرور جديدة",
+          icon: KeyRound,
+          onSelect: async () => {
+            if (!(await confirm({ title: "إصدار كلمة مرور جديدة؟", text: `تتوقف كلمة المرور الحالية، ويُطلب من ${m.name} اختيار كلمة جديدة عند الدخول.`, confirmLabel: "إصدار" }))) return;
+            const r = await resetMember(m.id).catch(() => ({ error: OFFLINE }));
+            if ("error" in r) toast(r.error, "bad");
+            else openForm({ kind: "creds", creds: r.creds });
+          },
+        },
+        { label: m.active ? "إيقاف الحساب" : "إعادة التفعيل", icon: m.active ? UserX : UserCheck, onSelect: () => void toggle() },
+        {
+          label: "حذف",
+          icon: Trash2,
+          danger: true,
+          onSelect: async () => {
+            let e: string | null = null;
+            const ok = await confirm({
+              title: "حذف الموظف؟",
+              text: `يُحذف حساب ${m.name} نهائيًا وتعود مهامه المفتوحة إليك. ما سلّمه من ملفات يبقى مع المهام.`,
+              run: async () => {
+                e = await deleteMember(m.id).catch(() => OFFLINE);
+              },
+            });
+            if (ok) toast(e ?? "حُذف الموظف", e ? "bad" : "ok");
+          },
+        },
+      ]}
+    >
+      <EllipsisVertical className="size-[18px]" />
+    </Menu>
+  );
+}

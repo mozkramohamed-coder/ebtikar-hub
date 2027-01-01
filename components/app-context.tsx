@@ -21,9 +21,11 @@ export interface AppOpts {
   packages: Opt[];
   types: string[];
   dues: DueOpt[];
+  /** الموظفون؛ الموقوف hidden */
+  team: Opt[];
   today: string;
 }
 
-const Ctx = createContext<AppOpts>({ clients: [], packages: [], types: [], dues: [], today: "" });
+const Ctx = createContext<AppOpts>({ clients: [], packages: [], types: [], dues: [], team: [], today: "" });
 export const AppProvider = ({ value, children }: { value: AppOpts; children: ReactNode }) => <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 export const useApp = () => useContext(Ctx);

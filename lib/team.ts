@@ -1,0 +1,102 @@
+import "server-only";
+import { after } from "next/server";
+import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { fmtDateFull, todayCairo } from "./format";
+import { notify } from "./notify";
+import { supabaseAdmin } from "./supabase/admin";
+import { BUCKET } from "./work";
+
+export const isEmployee = (u: User) => u.app_metadata?.role === "employee";
+/** الجدول غير موجود: لم يُشغَّل ملف 004_team.sql بعد */
+export const tableMissing = (e: { code?: string } | null | undefined) => e?.code === "PGRST205" || e?.code === "42P01";
+
+export interface AssignInput {
+  assignee: string | null;
+  brief: string | null;
+  show_client: boolean;
+}
+
+/** يسند المهمة أو يلغي إسنادها، ويبلّغ الموظف عند الإسناد الجديد أو تغيّر الموعد. يرجّع رسالة خطأ أو null */
+export async function assignTask(sb: SupabaseClient, taskId: string, a: AssignInput, oldDue?: string | null): Promise<string | null> {
+  const { data: old, error: readError } = await sb.from("task_assignments").select("member_id").eq("task_id", taskId).maybeSingle();
+  if (readError) return "تعذّر حفظ الإسناد. حاول مرة أخرى.";
+  if (!a.assignee) {
+    if (!old) return null;
+    const { error } = await sb.from("task_assignments").delete().eq("task_id", taskId);
+    return error ? "تعذّر إلغاء الإسناد. حاول مرة أخرى." : null;
+  }
+  const isNew = old?.member_id !== a.assignee;
+  const { error } = await sb
+    .from("task_assignments")
+    .upsert({ task_id: taskId, member_id: a.assignee, brief: a.brief, show_client: a.show_client, ...(isNew ? { assigned_at: new Date().toISOString(), seen_at: null } : {}) }, { onConflict: "task_id" });
+  if (error) return error.message.includes("member_not_found") ? "الموظف غير موجود أو حُذف." : "تعذّر حفظ الإسناد. حاول مرة أخرى.";
+
+  after(async () => {
+    const { data: t } = await sb.from("tasks").select("title, status, due_date").eq("id", taskId).maybeSingle();
+    if (!t || t.status === "done") return;
+    const due = t.due_date ? fmtDateFull(t.due_date) : "بلا موعد محدد";
+    const moved = !isNew && oldDue !== undefined && oldDue !== t.due_date;
+    if (!isNew && !moved) return;
+    await notify({
+      userId: a.assignee!,
+      kind: "assigned",
+      title: isNew ? `مهمة جديدة: ${t.title}` : `تغيّر موعد التسليم: ${t.title}`,
+      body: isNew ? `موعد التسليم: ${due}` : `الموعد الجديد: ${due}`,
+      url: `/my/t/${taskId}`,
+      email: {
+        subject: isNew ? `مهمة جديدة: ${t.title}` : `تغيّر موعد التسليم: ${t.title}`,
+        lines: [
+          { label: "المهمة", value: t.title },
+          { label: "موعد التسليم", value: due },
+        ],
+        cta: "افتح المهمة",
+      },
+    });
+  });
+  return null;
+}
+
+/** يبلّغ الموظف باعتماد عمله. يُستدعى بعد الرد، ولا يفعل شيئًا إن لم تكن المهمة مسندة */
+export async function notifyApproved(sb: SupabaseClient, taskId: string) {
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const { data } = await sb.from("task_assignments").select("member_id, tasks(title)").eq("task_id", taskId).maybeSingle();
+  const title = (data?.tasks as unknown as { title: string } | null)?.title;
+  if (!data || !title) return;
+  await notify({
+    userId: data.member_id,
+    kind: "approved",
+    title: `اعتُمد عملك: ${title}`,
+    body: "اكتملت المهمة. شكرًا لك.",
+    url: `/my/t/${taskId}`,
+    dedupeKey: `approved:${taskId}:${todayCairo()}`,
+    email: { subject: `اعتُمد عملك: ${title}`, cta: "عرض المهمة" },
+  });
+}
+
+export const taskFolder = (ownerId: string, taskId: string) => `${ownerId}/${taskId}`;
+
+/** الملفات الموجودة فعلًا في مخزن المهمة بأحجامها الحقيقية */
+export async function storedFiles(folder: string) {
+  const { data, error } = await supabaseAdmin().storage.from(BUCKET).list(folder, { limit: 1000 });
+  if (error) throw error;
+  return new Map((data ?? []).map((o) => [`${folder}/${o.name}`, Number(o.metadata?.size ?? 0)]));
+}
+
+/** حذف المهمة يحذف سجلاتها تلقائيًا؛ أما ملفاتها فتُحذف هنا بعد الرد حتى لا تبقى في التخزين */
+export function purgeTaskFiles(ownerId: string, taskIds: string[]) {
+  if (!taskIds.length || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+  after(async () => {
+    try {
+      const box = supabaseAdmin().storage.from(BUCKET);
+      for (let i = 0; i < taskIds.length; i += 10) {
+        const lists = await Promise.all(
+          taskIds.slice(i, i + 10).map(async (id) => (await box.list(taskFolder(ownerId, id), { limit: 1000 })).data?.map((o) => `${taskFolder(ownerId, id)}/${o.name}`) ?? []),
+        );
+        const paths = lists.flat();
+        if (paths.length) await box.remove(paths);
+      }
+    } catch (e) {
+      console.error("[task-files]", (e as Error).message);
+    }
+  });
+}

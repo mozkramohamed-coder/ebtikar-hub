@@ -17,9 +17,10 @@ import {
   packageSchema,
   paymentSchema,
   profileSchema,
-  taskSchema,
+  taskFormSchema,
   type FieldErrors,
 } from "@/lib/validation";
+import { assignTask, notifyApproved, purgeTaskFiles } from "@/lib/team";
 import type { TaskStatus } from "@/lib/types";
 
 export interface ActionState {
@@ -91,8 +92,11 @@ export async function archiveClient(id: string, archived: boolean) {
 }
 
 export async function deleteClient(id: string) {
-  const { sb } = await requireUser();
-  const { error } = await sb.from("clients").delete().eq("id", z.string().uuid().parse(id));
+  const { sb, user } = await requireUser();
+  const cid = z.string().uuid().parse(id);
+  const { data: own } = await sb.from("tasks").select("id").eq("client_id", cid);
+  const { error } = await sb.from("clients").delete().eq("id", cid);
+  if (!error) purgeTaskFiles(user.id, (own ?? []).map((t) => t.id));
   refresh();
   return error ? "تعذّر حذف العميل." : null;
 }
@@ -100,21 +104,36 @@ export async function deleteClient(id: string) {
 // ---------- المهام ----------
 export async function saveTask(_: ActionState, fd: FormData): Promise<ActionState> {
   const { sb } = await requireUser();
-  return save(
-    taskSchema,
+  const withTeam = fd.has("assignee"); // الحقل يظهر فقط عند وجود فريق
+  let note = "";
+  const res = await save(
+    taskFormSchema,
     fd,
-    async (d, id) => {
+    async ({ assignee, brief, show_client, ...d }, id) => {
       const row = { ...d, price: d.package_id ? 0 : d.price, completed_at: d.status === "done" ? new Date().toISOString() : null };
+      let oldDue: string | null | undefined;
+      let approved = false;
       if (id) {
         // لا نغيّر تاريخ التسليم لو كانت المهمة مسلّمة بالفعل
-        const { data: old } = await sb.from("tasks").select("status, completed_at").eq("id", id).maybeSingle();
+        const { data: old } = await sb.from("tasks").select("status, completed_at, due_date").eq("id", id).maybeSingle();
         if (old?.status === "done" && d.status === "done") row.completed_at = old.completed_at;
-        return sb.from("tasks").update(row).eq("id", id);
+        oldDue = old?.due_date;
+        approved = !!old && old.status !== "done" && d.status === "done";
       }
-      return sb.from("tasks").insert(row);
+      const r = id ? await sb.from("tasks").update(row).eq("id", id).select("id").maybeSingle() : await sb.from("tasks").insert(row).select("id").single();
+      if (r.error) return r;
+      if (!r.data) return { error: { message: "task_not_found" } };
+      const tid = r.data.id as string;
+      if (withTeam) {
+        // المهمة حُفظت بالفعل؛ فشل الإسناد لا يُرجع النموذج حتى لا تُضاف مرتين
+        if (await assignTask(sb, tid, { assignee, brief, show_client }, oldDue)) note = " لكن تعذّر إسنادها للموظف؛ حاول من قائمة المهمة.";
+        else if (approved) after(() => notifyApproved(sb, tid));
+      }
+      return r;
     },
     idOf(fd) ? "تم حفظ المهمة." : "تمت إضافة المهمة.",
   );
+  return res.ok && note ? { ...res, message: `${idOf(fd) ? "حُفظت المهمة،" : "أُضيفت المهمة،"}${note}` } : res;
 }
 
 /** يغيّر الحالة. completedAt يُمرَّر عند «تراجع» فقط ليعود تاريخ التسليم الأصلي كما كان. */
@@ -128,7 +147,8 @@ export async function setTaskStatus(id: string, status: TaskStatus, completedAt?
   const { data: row, error } = await q.select("client_id, package_id, title").maybeSingle();
   refresh();
   if (error) return "تعذّر تحديث الحالة.";
-  if (s === "done" && row && !row.package_id && completedAt === undefined) after(() => deliveredUnpaid(tid, row.client_id, row.title));
+  if (s === "done" && row && completedAt === undefined)
+    after(() => Promise.all([row.package_id ? null : deliveredUnpaid(tid, row.client_id, row.title), notifyApproved(sb, tid)]));
   return null;
 }
 
@@ -156,8 +176,10 @@ async function deliveredUnpaid(taskId: string, clientId: string, title: string) 
 }
 
 export async function deleteTask(id: string) {
-  const { sb } = await requireUser();
-  const { error } = await sb.from("tasks").delete().eq("id", z.string().uuid().parse(id));
+  const { sb, user } = await requireUser();
+  const tid = z.string().uuid().parse(id);
+  const { error } = await sb.from("tasks").delete().eq("id", tid);
+  if (!error) purgeTaskFiles(user.id, [tid]);
   refresh();
   return error ? "تعذّر حذف المهمة." : null;
 }

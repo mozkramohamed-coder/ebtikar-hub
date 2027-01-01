@@ -42,6 +42,15 @@ const optText = (label: string, max: number) =>
     .pipe(z.string().max(max, `${label} يجب ألا يتجاوز ${max} حرفًا`))
     .transform((v) => v || null);
 
+/** نص طويل يحافظ على الأسطر */
+const longText = (label: string, max: number) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v ?? "").replace(/\r\n/g, "\n").trim())
+    .pipe(z.string().max(max, `${label} يجب ألا تتجاوز ${max} حرفًا`))
+    .transform((v) => v || null);
+
 const amount = (label: string, { min = 0, max = 10_000_000, required = true } = {}) =>
   z
     .string()
@@ -144,6 +153,20 @@ export const taskSchema = z.object({
   notes: optText("الملاحظات", 2000),
 });
 
+export const assignSchema = z.object({
+  assignee: optUuid,
+  brief: longText("التعليمات", 4000),
+  show_client: z
+    .string()
+    .optional()
+    .transform((v) => v === "on"),
+});
+
+/** نموذج المهمة: بيانات المهمة ومعها الإسناد */
+export const taskFormSchema = taskSchema.extend(assignSchema.shape);
+
+export const memberSchema = z.object({ name: text("اسم الموظف", 80), email: EMAIL });
+
 export const packageSchema = z.object({
   name: text("اسم الباقة", 120),
   client_id: uuid("العميل"),
@@ -216,7 +239,9 @@ export const SCHEMAS = {
   changePassword: changePasswordSchema,
   forgot: z.object({ email: EMAIL }),
   client: clientSchema,
-  task: taskSchema,
+  task: taskFormSchema,
+  assign: assignSchema,
+  member: memberSchema,
   package: packageSchema,
   payment: paymentSchema,
   expense: expenseSchema,

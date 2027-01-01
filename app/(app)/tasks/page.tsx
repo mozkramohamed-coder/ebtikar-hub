@@ -8,7 +8,7 @@ import { count } from "@/lib/plural";
 import { AddButton } from "@/components/add-buttons";
 import { Board } from "@/components/board";
 import { FilterChips, LoadMore, NavSelect, Segmented } from "@/components/filters";
-import { AutoOpen } from "@/components/form-host";
+import { AutoOpen, AutoOpenWork } from "@/components/form-host";
 import { SearchBox } from "@/components/search-box";
 import { TaskRow } from "@/components/task-row";
 import { Empty, PageHeader } from "@/components/ui";
@@ -20,15 +20,16 @@ export const metadata = { title: "المهام" };
 export default async function TasksPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const d = await getData();
+  const work = sp.work ? d.tasks.find((t) => t.id === sp.work) : undefined;
   const board = sp.view === "board";
   const f = parseTaskFilter(sp);
   // اللوحة تعرض كل الحالات دائمًا؛ أعمدتها هي الحالات نفسها
   const list = filterTasks(d, board ? { ...f, status: "all" } : f);
-  const params = { status: f.status === "open" ? undefined : f.status, type: f.type, client: f.client, pay: f.pay === "all" ? undefined : f.pay, q: f.q, view: board ? "board" : undefined };
+  const params = { status: f.status === "open" ? undefined : f.status, type: f.type, client: f.client, member: f.member, pay: f.pay === "all" ? undefined : f.pay, q: f.q, view: board ? "board" : undefined };
   const pkgName = new Map(d.packages.map((k) => [k.id, k.name]));
   const rem = (t: Task) => d.ledgers.get(t.client_id)?.taskRemaining.get(t.id) ?? 0;
   const name = (t: Task) => d.clientMap.get(t.client_id)?.name ?? "";
-  const filtered = !!(f.q || f.client || f.type || f.pay !== "all");
+  const filtered = !!(f.q || f.client || f.member || f.type || f.pay !== "all");
   const row = (t: Task) => <TaskRow key={t.id} task={t} clientName={name(t)} remaining={rem(t)} today={d.today} packageName={t.package_id ? pkgName.get(t.package_id) : undefined} />;
 
   // عرض «يوم بيوم» للمهام المفتوحة: متأخر ← اليوم ← ٧ أيام ← لاحقًا ← بلا موعد
@@ -88,12 +89,13 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
 
       <div className="mb-5 space-y-2.5">
         {!board && <FilterChips base="/tasks" params={params} name="status" label="الحالة" current={f.status} options={[["open", "المفتوحة"], ...STATUS_ORDER.map((s) => [s, STATUS_LABELS[s]] as [string, string]), ["all", "الكل"]]} />}
-        <div className="grid grid-cols-3 gap-2 md:flex">
+        <div className={`grid gap-2 md:flex ${d.team?.length ? "grid-cols-2" : "grid-cols-3"}`}>
           <NavSelect base="/tasks" params={params} name="client" value={f.client ?? ""} label="العميل" className="md:w-48" options={[["", "العملاء"], ...d.clients.map((c) => [c.id, c.name] as [string, string])]} />
           <NavSelect base="/tasks" params={params} name="type" value={f.type ?? ""} label="النوع" className="md:w-40" options={[["", "الأنواع"], ...allTypes(d.tasks).map((t) => [t, typeLabel(t)] as [string, string])]} />
           <NavSelect base="/tasks" params={params} name="pay" value={f.pay} label="الدفع" className="md:w-44" options={[["all", "الدفع"], ["owes", "عليها مستحقات"], ["paid", "مدفوعة"]]} />
+          {!!d.team?.length && <NavSelect base="/tasks" params={params} name="member" value={f.member ?? ""} label="الموظف" className="md:w-44" options={[["", "الفريق"], ...d.team.map((m) => [m.id, m.name] as [string, string])]} />}
           {filtered && (
-            <Link href={`/tasks${board ? "?view=board" : f.status !== "open" ? `?status=${f.status}` : ""}`} className="btn btn-ghost btn-sm col-span-3 justify-self-start">
+            <Link href={`/tasks${board ? "?view=board" : f.status !== "open" ? `?status=${f.status}` : ""}`} className="btn btn-ghost btn-sm col-span-full justify-self-start">
               مسح التصفية
             </Link>
           )}
@@ -137,6 +139,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         </div>
       )}
       {sp.new === "1" && <AutoOpen kind="task" />}
+      {work && <AutoOpenWork task={work} />}
     </>
   );
 }

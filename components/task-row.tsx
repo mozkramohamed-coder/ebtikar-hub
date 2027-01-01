@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useOptimistic, useTransition } from "react";
-import { Check, CircleDashed, Clock3, Copy, EllipsisVertical, Eye, HandCoins, Pencil, Trash2 } from "lucide-react";
+import { Check, CircleDashed, Clock3, Copy, EllipsisVertical, Eye, HandCoins, Pencil, Trash2, UserRound, UserRoundCheck } from "lucide-react";
 import { setTaskStatus } from "@/app/actions";
 import { STATUS_COLORS, STATUS_LABELS, STATUS_ORDER, typeLabel } from "@/lib/constants";
 import { diffDays, fmtDate, fmtNum } from "@/lib/format";
@@ -60,6 +60,7 @@ export function StatusMenu({ task }: { task: Mini }) {
 export function taskMenu(task: Task, remaining: number): MenuItem[] {
   return [
     { label: "تعديل", icon: Pencil, onSelect: () => openForm({ kind: "task", item: task }) },
+    { label: task.assignment ? "متابعة التنفيذ" : "إسناد لموظف", icon: task.assignment ? UserRoundCheck : UserRound, onSelect: () => openForm({ kind: "assign", item: task }) },
     { label: "تكرار المهمة", icon: Copy, onSelect: () => openForm({ kind: "task", item: task, copy: true }) },
     ...(remaining > 0 ? [{ label: "تسجيل الدفع", icon: HandCoins, onSelect: () => openForm({ kind: "payment", defaults: { client: task.client_id, target: task.id, amount: remaining } }) }] : []),
     {
@@ -69,6 +70,17 @@ export function taskMenu(task: Task, remaining: number): MenuItem[] {
       onSelect: () => removeRow("task", task.id, { title: "حذف المهمة؟", text: `ستُحذف «${task.title}» نهائيًا. الدفعات المرتبطة بها تبقى وتتحول إلى دفعات عامة.` }),
     },
   ];
+}
+
+/** اسم الموظف المسؤول؛ يفتح متابعة التنفيذ */
+export function Assignee({ task }: { task: Task }) {
+  if (!task.assignment) return null;
+  return (
+    <button type="button" onClick={() => openForm({ kind: "assign", item: task })} className="inline-flex max-w-full items-center gap-1 font-semibold text-b-700 hover:underline" aria-label={`متابعة التنفيذ: ${task.assignment.name}`}>
+      <UserRound className="size-3.5 shrink-0" aria-hidden />
+      <span className="truncate">{task.assignment.name}</span>
+    </button>
+  );
 }
 
 export function DueLabel({ task, today }: { task: Pick<Task, "due_date" | "status">; today: string }) {
@@ -99,6 +111,7 @@ export function TaskRow({ task, clientName, remaining, today, packageName, showC
               <span>{typeLabel(task.type)}</span>
               {packageName && <span className="text-b-700">ضمن «{packageName}»</span>}
               <DueLabel task={task} today={today} />
+              <Assignee task={task} />
             </p>
             {task.notes && <p className="mt-1 truncate text-[13px] text-ink-3">{task.notes}</p>}
           </div>

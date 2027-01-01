@@ -2,10 +2,13 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { Sheet } from "./modal";
+import { AssignPanel } from "./forms/assign-form";
+import { CredsPanel, MemberForm } from "./forms/member-form";
 import { TaskForm } from "./forms/task-form";
 import { PaymentForm } from "./forms/payment-form";
 import { ClientForm } from "./forms/client-form";
 import { AppointmentForm, ExpenseForm, PackageForm } from "./forms/misc-forms";
+import type { Creds } from "@/app/team-actions";
 import type { Appointment, Client, Expense, Package, Payment, Task } from "@/lib/types";
 
 export interface FormDefaults {
@@ -21,7 +24,10 @@ export type FormReq =
   | { kind: "client"; item?: Client; defaults?: FormDefaults }
   | { kind: "package"; item?: Package; defaults?: FormDefaults }
   | { kind: "expense"; item?: Expense; defaults?: FormDefaults }
-  | { kind: "appointment"; item?: Appointment; defaults?: FormDefaults };
+  | { kind: "appointment"; item?: Appointment; defaults?: FormDefaults }
+  | { kind: "member"; item?: undefined; defaults?: FormDefaults }
+  | { kind: "creds"; item?: undefined; creds: Creds }
+  | { kind: "assign"; item: Task };
 export type FormKind = FormReq["kind"];
 
 const TITLES: Record<FormKind, [string, string]> = {
@@ -31,6 +37,9 @@ const TITLES: Record<FormKind, [string, string]> = {
   package: ["باقة جديدة", "تعديل الباقة"],
   expense: ["مصروف جديد", "تعديل المصروف"],
   appointment: ["موعد جديد", "تعديل الموعد"],
+  member: ["إضافة موظف", ""],
+  creds: ["بيانات الدخول", ""],
+  assign: ["إسناد المهمة", "متابعة التنفيذ"],
 };
 
 let cur: { n: number; req: FormReq } | null = null;
@@ -52,7 +61,7 @@ export function FormHost() {
   );
   if (!c) return null;
   const { req } = c;
-  const editing = !!req.item && !(req.kind === "task" && req.copy);
+  const editing = req.kind === "assign" ? !!req.item.assignment : !!req.item && !(req.kind === "task" && req.copy);
   return (
     <Sheet key={c.n} open title={TITLES[req.kind][editing ? 1 : 0]} onClosed={() => cur?.n === c.n && set(null)}>
       {(close) => {
@@ -69,6 +78,12 @@ export function FormHost() {
             return <ExpenseForm expense={req.item} onDone={close} />;
           case "appointment":
             return <AppointmentForm appt={req.item} defaults={req.defaults} onDone={close} />;
+          case "member":
+            return <MemberForm />;
+          case "creds":
+            return <CredsPanel creds={req.creds} onDone={close} />;
+          case "assign":
+            return <AssignPanel task={req.item} onDone={close} />;
         }
       }}
     </Sheet>
@@ -76,12 +91,25 @@ export function FormHost() {
 }
 
 /** يفتح النموذج عند الدخول برابط فيه ?new=1 (اختصارات التطبيق) ثم ينظّف الرابط */
-export function AutoOpen({ kind }: { kind: FormKind }) {
+export function AutoOpen({ kind }: { kind: Exclude<FormKind, "assign" | "creds"> }) {
   useEffect(() => {
     openForm({ kind });
     const u = new URL(window.location.href);
     u.searchParams.delete("new");
     window.history.replaceState(null, "", u);
   }, [kind]);
+  return null;
+}
+
+/** يفتح متابعة التنفيذ عند الدخول من إشعار التسليم (?work=) ثم ينظّف الرابط */
+export function AutoOpenWork({ task }: { task: Task }) {
+  const id = task.id;
+  useEffect(() => {
+    openForm({ kind: "assign", item: task });
+    const u = new URL(window.location.href);
+    u.searchParams.delete("work");
+    window.history.replaceState(null, "", u);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
   return null;
 }

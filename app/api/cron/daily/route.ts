@@ -2,6 +2,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { cronAuthorized, unauthorized } from "@/lib/cron-auth";
 import { notify } from "@/lib/notify";
 import { clientLedger } from "@/lib/balance";
+import { tableMissing } from "@/lib/team";
 import { addDays, cairoToIso, fmtTime, money, todayCairo } from "@/lib/format";
 import { count } from "@/lib/plural";
 import { fetchAll } from "@/lib/fetch-all";
@@ -120,5 +121,52 @@ export async function GET(req: Request) {
       }
     }),
   );
-  return Response.json({ ok: true, users: due.length, sent });
+  const staff = await staffDigest(db, ids, today);
+  return Response.json({ ok: true, users: due.length, sent: sent + staff });
+}
+
+/** ملخص الموظفين: مهامهم المتأخرة والمستحقة اليوم. بلا أي مبالغ. */
+async function staffDigest(db: ReturnType<typeof supabaseAdmin>, ids: string[], today: string): Promise<number> {
+  const { data: members, error } = await db.from("members").select("id, name").in("id", ids).eq("active", true);
+  if (error && !tableMissing(error)) console.error("[digest] members", error.message);
+  if (!members?.length) return 0;
+  type Row = { task_id: string; member_id: string; tasks: { title: string; due_date: string } };
+  const rows = await fetchAll<Row>(
+    (a, b) =>
+      db
+        .from("task_assignments")
+        .select("task_id, member_id, tasks!inner(title, status, due_date)")
+        .in("member_id", members.map((m) => m.id))
+        .in("tasks.status", ["todo", "doing"])
+        .lte("tasks.due_date", today)
+        .order("task_id")
+        .range(a, b) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>,
+  );
+  const by = new Map<string, Row[]>();
+  for (const r of rows) by.set(r.member_id, [...(by.get(r.member_id) ?? []), r]);
+  const res = await Promise.all(
+    members.map(async (m) => {
+      const mine = by.get(m.id) ?? [];
+      if (!mine.length) return false;
+      const late = mine.filter((r) => r.tasks.due_date < today);
+      const now = mine.filter((r) => r.tasks.due_date === today);
+      const parts = [late.length && count(late.length, "overdue"), now.length && `${count(now.length, "task")} لليوم`].filter(Boolean).join("، ");
+      const r = await notify({
+        userId: m.id,
+        kind: "digest",
+        title: late.length ? "لديك مهام متأخرة" : "مهام اليوم",
+        body: parts,
+        url: mine.length === 1 ? `/my/t/${mine[0].task_id}` : "/my",
+        dedupeKey: `digest:${today}`,
+        email: {
+          subject: `مهامك اليوم: ${parts}`,
+          intro: `صباح الخير يا ${m.name}، هذا ما ينتظرك اليوم:`,
+          items: [...late.slice(0, 8).map((t) => `متأخرة: ${t.tasks.title}`), ...now.slice(0, 8).map((t) => `اليوم: ${t.tasks.title}`)],
+          cta: "افتح مهامي",
+        },
+      });
+      return r.created;
+    }),
+  );
+  return res.filter(Boolean).length;
 }
