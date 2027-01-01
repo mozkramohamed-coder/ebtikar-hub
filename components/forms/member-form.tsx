@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { Copy, MessageCircle, Share2 } from "lucide-react";
-import { createMember, updateMember, type Creds } from "@/app/team-actions";
-import type { ActionState } from "@/app/actions";
+import { createMember, updateMember, type Creds, type MemberState } from "@/app/team-actions";
 import { JOB_TEMPLATES } from "@/lib/job-templates";
 import type { Member } from "@/lib/types";
-import { credsText } from "@/lib/work";
+import { credsText, inviteText } from "@/lib/work";
 import { useApp } from "../app-context";
 import { ActionForm, Alert, Field, Input, Submit, Textarea } from "../form";
 import { confirm } from "../modal";
@@ -76,31 +75,83 @@ export function MemberForm({ member, onDone }: { member?: Member; onDone: () => 
       action={createMember}
       schema="member"
       className="space-y-5"
-      onSuccess={(s: ActionState & { creds?: Creds }) => {
+      onSuccess={(s: MemberState) => {
         if (s.creds) openForm({ kind: "creds", creds: s.creds });
+        else if (s.invited) openForm({ kind: "invited", who: s.invited });
       }}
     >
       <p className="text-sm leading-7 text-ink-2">يرى الموظف المهام التي تسندها إليه ومواعيدها فقط، ويسلّم عمله منها. لا تظهر له الأسعار ولا المدفوعات ولا ملاحظاتك الخاصة.</p>
       <Field name="name" label="اسم الموظف" required>
         <Input name="name" autoFocus autoComplete="off" placeholder="مثال: أحمد علي" />
       </Field>
-      <Field name="email" label="البريد الإلكتروني" required hint="يدخل به الموظف، وتصله عليه التنبيهات.">
+      <Field name="email" label="البريد الإلكتروني" required hint="يدخل به الموظف، وتصله عليه التنبيهات. لا مانع أن يكون له حساب من قبل.">
         <Input name="email" type="email" inputMode="email" autoComplete="off" dir="ltr" className="field-input text-right" placeholder="name@example.com" />
       </Field>
       {hub && <JobFields />}
       <div className="sheet-footer">
-        <Submit className="btn btn-primary w-full" pendingText="جارٍ إنشاء الحساب…">
-          إنشاء الحساب
+        <Submit className="btn btn-primary w-full" pendingText="جارٍ الإضافة…">
+          إضافة الموظف
         </Submit>
       </div>
     </ActionForm>
   );
 }
 
-/** بيانات الدخول: تظهر مرة واحدة، ومعها أزرار إرسالها للموظف */
-export function CredsPanel({ creds, onDone }: { creds: Creds; onDone: () => void }) {
+/** إرسال نص للموظف: واتساب أو نسخ أو مشاركة الهاتف */
+function SendButtons({ text, copied }: { text: () => string; copied: string }) {
   const [share, setShare] = useState(false);
   useEffect(() => setShare(typeof navigator.share === "function"), []);
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <button type="button" className="btn btn-primary col-span-2" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(text())}`, "_blank", "noopener")}>
+        <MessageCircle className="size-[18px]" aria-hidden /> إرسال على واتساب
+      </button>
+      <button
+        type="button"
+        className={`btn btn-secondary ${share ? "" : "col-span-2"}`}
+        onClick={() =>
+          navigator.clipboard.writeText(text()).then(
+            () => toast(copied),
+            () => toast("تعذّر النسخ. حدّد النص وانسخه يدويًا.", "bad"),
+          )
+        }
+      >
+        <Copy className="size-[18px]" aria-hidden /> نسخ
+      </button>
+      {share && (
+        <button type="button" className="btn btn-secondary" onClick={() => void navigator.share({ text: text() }).catch(() => {})}>
+          <Share2 className="size-[18px]" aria-hidden /> مشاركة
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** الموظف له حساب من قبل: لا كلمة مرور جديدة، بل دعوة يقبلها بنفسه */
+export function InvitedPanel({ who, onDone }: { who: { name: string; email: string }; onDone: () => void }) {
+  return (
+    <div className="space-y-5">
+      <Alert tone="ok">
+        {who.name} له حساب من قبل، فأرسلنا إليه دعوة على <span dir="ltr">{who.email}</span>.
+      </Alert>
+      <ol className="[list-style-type:arabic-indic] space-y-2 rounded-2xl border border-line py-4 ps-9 pe-4 leading-7 text-ink-2">
+        <li>يدخل بحسابه الحالي وكلمة مروره المعتادة.</li>
+        <li>تظهر له دعوتك، فيضغط «انضمام».</li>
+        <li>يصلك إشعار، وتبدأ إسناد المهام إليه.</li>
+      </ol>
+      <p className="text-sm leading-7 text-ink-2">للإسراع أرسل إليه رابط الدعوة بنفسك:</p>
+      <SendButtons text={() => inviteText(who.name, window.location.origin)} copied="نُسخت الدعوة" />
+      <div className="sheet-footer">
+        <button type="button" className="btn btn-ghost w-full" onClick={onDone}>
+          تم
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** بيانات الدخول: تظهر مرة واحدة، ومعها أزرار إرسالها للموظف */
+export function CredsPanel({ creds, onDone }: { creds: Creds; onDone: () => void }) {
   const text = () => credsText(creds, window.location.origin);
   const rows = [
     ["البريد", creds.email],
@@ -120,28 +171,7 @@ export function CredsPanel({ creds, onDone }: { creds: Creds; onDone: () => void
         ))}
       </dl>
       <p className="text-sm leading-7 text-ink-2">لن تظهر كلمة المرور مرة أخرى. سيختار الموظف كلمة خاصة به عند أول دخول، ويمكنك إصدار كلمة جديدة في أي وقت من صفحة الفريق.</p>
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" className="btn btn-primary col-span-2" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(text())}`, "_blank", "noopener")}>
-          <MessageCircle className="size-[18px]" aria-hidden /> إرسال على واتساب
-        </button>
-        <button
-          type="button"
-          className={`btn btn-secondary ${share ? "" : "col-span-2"}`}
-          onClick={() =>
-            navigator.clipboard.writeText(text()).then(
-              () => toast("نُسخت بيانات الدخول"),
-              () => toast("تعذّر النسخ. حدّد النص وانسخه يدويًا.", "bad"),
-            )
-          }
-        >
-          <Copy className="size-[18px]" aria-hidden /> نسخ
-        </button>
-        {share && (
-          <button type="button" className="btn btn-secondary" onClick={() => void navigator.share({ text: text() }).catch(() => {})}>
-            <Share2 className="size-[18px]" aria-hidden /> مشاركة
-          </button>
-        )}
-      </div>
+      <SendButtons text={text} copied="نُسخت بيانات الدخول" />
       <div className="sheet-footer">
         <button type="button" className="btn btn-ghost w-full" onClick={onDone}>
           تم

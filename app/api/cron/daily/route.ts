@@ -256,7 +256,7 @@ async function staffDigest(db: ReturnType<typeof supabaseAdmin>, ids: string[], 
         title: late.length ? "لديك مهام متأخرة" : "مهام اليوم",
         body: parts,
         url: mine.length === 1 ? `/my/t/${mine[0].task_id}` : "/my",
-        dedupeKey: `digest:${today}`,
+        dedupeKey: `digest:team:${today}`, // غير مفتاح ملخص مساحته الخاصة إن كانت له مساحة
         email: {
           subject: `مهامك اليوم: ${parts}`,
           intro: `صباح الخير يا ${m.name}، هذا ما ينتظرك اليوم:`,

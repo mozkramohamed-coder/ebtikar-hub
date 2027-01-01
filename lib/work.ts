@@ -80,5 +80,6 @@ export function linkParts(text: string): { text: string; href?: string }[] {
 }
 
 /** رسالة بيانات الدخول التي يرسلها صاحب النشاط للموظف */
+export const inviteText = (name: string, site: string) => [`مرحبًا ${name}،`, "أضفتك إلى فريقي على المنصة لمتابعة مهامك وتسليمها.", "", `الرابط: ${site}/join`, "", "ادخل بحسابك الحالي وكلمة مرورك المعتادة، ثم اضغط «انضمام»."].join("\n");
 export const credsText = (c: { name: string; email: string; password: string }, site: string) =>
   [`مرحبًا ${c.name}،`, "هذا حسابك على المنصة لمتابعة مهامك وتسليمها:", "", `الرابط: ${site}/login`, `البريد: ${c.email}`, `كلمة المرور المؤقتة: ${c.password}`, "", "ستختار كلمة مرور خاصة بك عند أول دخول."].join("\n");

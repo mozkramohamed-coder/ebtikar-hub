@@ -8,7 +8,9 @@ import { fmtDate, fmtMonth, fmtNum, money } from "@/lib/format";
 import { ActionForm, Field, Submit } from "@/components/form";
 import { NotificationSettings } from "@/components/notification-settings";
 import { RichText } from "@/components/rich-text";
+import { isLinked } from "@/lib/team";
 import { PasswordInput } from "@/components/password";
+import { SwitchButton } from "@/components/space-buttons";
 import { Avatar, PageHeader } from "@/components/ui";
 
 export const metadata = { title: "حسابي" };
@@ -31,6 +33,17 @@ export default async function AccountPage() {
             <p className="truncate text-[13px] text-ink-3">فريق {biz}</p>
           </div>
         </section>
+        {isLinked(user) && (
+          <section className="card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+            <div className="min-w-0">
+              <h2 className="font-bold">مساحتك الخاصة</h2>
+              <p className="text-sm text-ink-3">عملاؤك ومهامك أنت، ولا يراها فريق {biz}.</p>
+            </div>
+            <div>
+              <SwitchButton to="own">الانتقال إليها</SwitchButton>
+            </div>
+          </section>
+        )}
         {job.job_description && (
           <section className="card p-4 sm:p-5" id="job">
             <h2 className="mb-2 flex items-center gap-2 text-lg font-bold">

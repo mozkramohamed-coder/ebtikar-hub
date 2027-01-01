@@ -9,6 +9,7 @@ import { MobileBar, Sidebar } from "@/components/nav";
 import { Palette } from "@/components/palette";
 import { ProgressBar } from "@/components/progress-bar";
 import { PwaPrompts } from "@/components/pwa";
+import { TeamBar } from "@/components/team-bar";
 import { Toaster } from "@/components/toast";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -30,6 +31,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="flex min-w-0 flex-1 flex-col">
           <MobileBar {...me} />
           <KeepFresh />
+          <TeamBar />
           <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1240px] flex-1 px-4 pb-[calc(env(safe-area-inset-bottom)+92px)] pt-5 outline-none md:px-8 md:pt-8 lg:pb-14">
             {children}
           </main>

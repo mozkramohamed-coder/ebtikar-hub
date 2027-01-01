@@ -141,7 +141,7 @@ export async function strategyFileUrl(clientId: string, path: string): Promise<{
 export async function setViewer(clientId: string, memberId: string, on: boolean): Promise<string | null> {
   const { sb, user, client } = await ownClient(clientId);
   if (!client) return GONE;
-  const { data: m } = await sb.from("members").select("id, name").eq("id", uuid.parse(memberId)).maybeSingle();
+  const { data: m } = await sb.from("members").select("id, name, active").eq("id", uuid.parse(memberId)).maybeSingle();
   if (!m) return "الموظف غير موجود أو حُذف.";
   const db = supabaseAdmin();
   if (!on) {
@@ -152,7 +152,7 @@ export async function setViewer(clientId: string, memberId: string, on: boolean)
   const { data: row, error } = await db.from("strategy_viewers").upsert({ client_id: client.id, member_id: m.id, owner_id: user.id }, { onConflict: "client_id,member_id", ignoreDuplicates: true }).select("client_id").maybeSingle();
   if (error) return FAIL;
   const { data: st } = await db.from("client_strategies").select("sections, files").eq("client_id", client.id).maybeSingle();
-  if (row && hasStrategy(st as { sections: StrategySection[]; files: DeliveryFile[] } | null))
+  if (m.active && row && hasStrategy(st as { sections: StrategySection[]; files: DeliveryFile[] } | null))
     notifyLater({
       userId: m.id,
       kind: "strategy",

@@ -8,7 +8,7 @@ import { toast } from "./toast";
 const STALE = 5 * 60_000;
 const PULSE = 30_000;
 /** ما يفعله الطرف الآخر ويستحق تنبيهًا فوق الصفحة المفتوحة */
-const LIVE = new Set(["delivery", "request", "assigned", "returned", "approved", "strategy", "job"]);
+const LIVE = new Set(["delivery", "request", "assigned", "returned", "approved", "strategy", "job", "invite", "team"]);
 
 /**
  * الصفحة المفتوحة تتابع ما يفعله الطرف الآخر: موظف يسلّم فتنتقل مهمته أمامك، أو مدير يعتمد فيراها الموظف.

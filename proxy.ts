@@ -56,11 +56,13 @@ export async function proxy(request: NextRequest) {
       // حساب الموظف: قسمه فقط. الدور في app_metadata، ولا يستطيع المستخدم تعديله.
       if (isApi) return path.startsWith("/api/push/") || path === "/api/pulse" ? response : NextResponse.json({ error: "غير مسموح." }, { status: 403 });
       const entry = path === "/login" || path === "/register";
-      if ((isPublic && !entry) || path === "/reset" || path === "/stopped") return response;
+      if ((isPublic && !entry) || path === "/reset" || path === "/stopped" || path === "/join") return response;
       if (user.app_metadata?.temp_password) return path === "/my/password" ? response : redirect("/my/password");
       if ((path === "/my" || path.startsWith("/my/")) && path !== "/my/password") return response;
       return redirect(path === "/settings" ? "/my/account" : path === "/notifications" ? "/my/notifications" : "/my");
     }
+    // عضو في فريق بحسابه الخاص وهو الآن في مساحته: نعرض عليه الانتقال بدل إضاعة الرابط
+    if (!needsMfa && user.app_metadata?.linked && (path === "/my" || path.startsWith("/my/"))) return redirect("/join", true);
     if (!needsMfa && (path === "/my" || path.startsWith("/my/") || path === "/stopped")) return redirect("/");
     if (!needsMfa && (path === "/login" || path === "/register" || path === "/mfa")) return redirect("/");
   }

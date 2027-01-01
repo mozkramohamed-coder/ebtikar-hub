@@ -5,6 +5,7 @@ import { fmtNum } from "@/lib/format";
 import { pageLimit } from "@/lib/page-limit";
 import { count } from "@/lib/plural";
 import { REQUEST_COLS, type MemberRequest } from "@/lib/requests";
+import { pendingInvites } from "@/lib/team";
 import { AddButton } from "@/components/add-buttons";
 import { LoadMore, Segmented } from "@/components/filters";
 import { AutoOpen } from "@/components/form-host";
@@ -37,9 +38,11 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
     return only === "pending" ? q.eq("status", "pending").order("created_at").limit(200) : q.in("status", ["approved", "rejected"]).order("decided_at", { ascending: false }).order("id").limit(limit);
   };
   // العدد فقط في تبويب الموظفين، والطلبات كاملة في تبويبها
-  const [waiting, past] = showRequests
-    ? await Promise.all([requests("pending"), requests("past")])
-    : [d.hub ? await sb.from("member_requests").select("id", { count: "exact", head: true }).eq("status", "pending") : null, null];
+  const [waiting, past, invited] = await Promise.all([
+    showRequests ? requests("pending") : d.hub ? sb.from("member_requests").select("id", { count: "exact", head: true }).eq("status", "pending") : null,
+    showRequests ? requests("past") : null,
+    showRequests ? new Set<string>() : pendingInvites(d.user.id, d.team.filter((m) => !m.active).map((m) => m.id)),
+  ]);
   const waitingN = waiting?.count ?? 0;
   const stats = new Map(d.team.map((m) => [m.id, { open: 0, late: 0, review: 0 }]));
   for (const t of d.tasks) {
@@ -84,14 +87,14 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                   <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-2 font-bold">
                       <span className="truncate">{m.name}</span>
-                      {!m.active && <Badge className="bg-surface-2 text-ink-2">موقوف</Badge>}
+                      {!m.active && (invited.has(m.id) ? <Badge className="bg-warn-bg text-warn-ink">بانتظار القبول</Badge> : <Badge className="bg-surface-2 text-ink-2">موقوف</Badge>)}
                     </p>
                     {m.title && <p className="truncate text-sm font-semibold text-b-700">{m.title}</p>}
                     <p className="truncate text-right text-[13px] text-ink-3" dir="ltr">
                       {m.email}
                     </p>
                   </div>
-                  <MemberMenu m={m} hub={d.hub} />
+                  <MemberMenu m={m} hub={d.hub} pending={invited.has(m.id)} />
                 </div>
                 <div className="mt-4 grid grid-cols-3 divide-x divide-line border-t border-line pt-3 text-center">
                   {(

@@ -7,7 +7,8 @@ import type { ActionState } from "@/app/actions";
 import { requireUser } from "@/lib/data";
 import { notifyLater } from "@/lib/notify";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { assignTask, isEmployee, tableMissing } from "@/lib/team";
+import { todayCairo } from "@/lib/format";
+import { assignTask, findAccount, inviteOf, isEmployee, isLinked, isOwnedBy, tableMissing, type Invite } from "@/lib/team";
 import { REQUEST_TYPES, type RequestType } from "@/lib/requests";
 import { assignSchema, fieldErrors, formObject, memberEditSchema, memberSchema } from "@/lib/validation";
 import { BUCKET, DELIVERY_COLS, MAX_MEMBERS, type Delivery } from "@/lib/work";
@@ -27,6 +28,11 @@ async function requireOwner() {
   return r;
 }
 
+/** حساب الدخول للموظف، أو null إن تعذّرت قراءته: عندها لا نغيّر شيئًا */
+async function accountOf(id: string) {
+  return (await supabaseAdmin().auth.admin.getUserById(id)).data.user;
+}
+
 /** كلمة مرور مؤقتة سهلة القراءة: بلا أحرف متشابهة */
 function tempPassword(): string {
   const pick = (set: string, n: number) => Array.from({ length: n }, () => set[randomInt(set.length)]).join("");
@@ -40,7 +46,9 @@ async function ownMember(id: string) {
   return { user, member: data as { id: string; name: string; email: string } | null };
 }
 
-export async function createMember(_: ActionState & { creds?: Creds }, fd: FormData): Promise<ActionState & { creds?: Creds }> {
+export type MemberState = ActionState & { creds?: Creds; invited?: { name: string; email: string } };
+
+export async function createMember(_: MemberState, fd: FormData): Promise<MemberState> {
   const { sb, user } = await requireOwner();
   const values = formObject(fd);
   const p = memberSchema.safeParse(values);
@@ -52,6 +60,22 @@ export async function createMember(_: ActionState & { creds?: Creds }, fd: FormD
 
   const password = tempPassword();
   const db = supabaseAdmin();
+  const { data: prof } = await sb.from("profiles").select("display_name, business_name").eq("id", user.id).maybeSingle();
+  const biz: string = prof?.business_name || prof?.display_name || "ابتكار";
+  const addRow = (id: string, active = true) => db.from("members").insert({ id, owner_id: user.id, name: p.data.name, email: p.data.email, active, ...(fd.has("title") ? { title: p.data.title, job_description: p.data.job_description } : {}) });
+  const ready = (id: string): MemberState => {
+    notifyLater({
+      userId: id,
+      kind: "welcome",
+      title: `أهلًا بك في فريق ${biz}`,
+      body: "ستظهر هنا المهام المسندة إليك ومواعيدها، ومنها تسلّم عملك.",
+      url: "/my",
+      dedupeKey: "welcome",
+      email: { subject: `حسابك في فريق ${biz} جاهز`, intro: `أنشأ لك ${biz} حسابًا لمتابعة مهامك وتسليمها. ادخل بهذا البريد وكلمة المرور المؤقتة التي ستصلك منه.`, cta: "تسجيل الدخول" },
+    });
+    revalidatePath("/", "layout");
+    return { ok: true, stamp: Date.now(), creds: { name: p.data.name, email: p.data.email, password } };
+  };
   const { data, error } = await db.auth.admin.createUser({
     email: p.data.email,
     password,
@@ -60,29 +84,61 @@ export async function createMember(_: ActionState & { creds?: Creds }, fd: FormD
     app_metadata: { role: "employee", owner_id: user.id, temp_password: true },
   });
   if (error || !data.user) {
-    if (error?.code === "email_exists" || /already/i.test(error?.message ?? "")) return { ok: false, errors: { email: "هذا البريد له حساب بالفعل. استخدم بريدًا آخر." }, values };
+    if (error?.code === "email_exists" || /already/i.test(error?.message ?? "")) return addExisting();
     console.error("[team] create", error?.code, error?.message);
     return { ok: false, message: "تعذّر إنشاء الحساب. حاول مرة أخرى.", values };
   }
-  const ins = await db.from("members").insert({ id: data.user.id, owner_id: user.id, name: p.data.name, email: p.data.email, ...(fd.has("title") ? { title: p.data.title, job_description: p.data.job_description } : {}) });
+  const ins = await addRow(data.user.id);
   if (ins.error) {
     console.error("[team] insert", ins.error.message);
     await db.auth.admin.deleteUser(data.user.id); // لا نترك حسابًا بلا فريق
     return { ok: false, message: "تعذّر إنشاء الحساب. حاول مرة أخرى.", values };
   }
-  const { data: prof } = await sb.from("profiles").select("display_name, business_name").eq("id", user.id).maybeSingle();
-  const biz = prof?.business_name || prof?.display_name || "ابتكار";
-  notifyLater({
-    userId: data.user.id,
-    kind: "welcome",
-    title: `أهلًا بك في فريق ${biz}`,
-    body: "ستظهر هنا المهام المسندة إليك ومواعيدها، ومنها تسلّم عملك.",
-    url: "/my",
-    dedupeKey: "welcome",
-    email: { subject: `حسابك في فريق ${biz} جاهز`, intro: `أنشأ لك ${biz} حسابًا لمتابعة مهامك وتسليمها. ادخل بهذا البريد وكلمة المرور المؤقتة التي ستصلك منه.`, cta: "تسجيل الدخول" },
-  });
-  revalidatePath("/", "layout");
-  return { ok: true, stamp: Date.now(), creds: { name: p.data.name, email: p.data.email, password } };
+  return ready(data.user.id);
+
+  /**
+   * البريد له حساب من قبل:
+   * - لم يُفعَّل ولم يُستخدم قط: كأنه جديد، فيصبح حساب الموظف فورًا بكلمة مرور مؤقتة.
+   * - مستخدم فعلًا: تصله دعوة يقبلها بنفسه ويبقى بكلمة مروره؛ وإلا لاستطاع أي شخص الاستيلاء على حساب غيره ببريده.
+   */
+  async function addExisting(): Promise<MemberState> {
+    const fail: MemberState = { ok: false, message: "تعذّرت إضافة الموظف. حاول مرة أخرى.", values };
+    const taken = (email: string): MemberState => ({ ok: false, errors: { email }, values });
+    try {
+      const u = await findAccount(p.data!.email);
+      if (!u) return fail;
+      if (u.id === user.id) return taken("هذا بريد حسابك أنت. اكتب بريد الموظف.");
+      const { data: m, error: mErr } = await db.from("members").select("owner_id").eq("id", u.id).maybeSingle();
+      if (mErr) throw mErr;
+      if (m) return taken(m.owner_id === user.id ? "هذا الموظف في فريقك بالفعل. تجده في صفحة الفريق." : "هذا الحساب في فريق آخر. يُزال من ذلك الفريق أولًا، أو استخدم بريدًا آخر.");
+      const unused = !u.email_confirmed_at && !u.last_sign_in_at;
+      const row = await addRow(u.id, unused);
+      if (row.error) throw row.error;
+      const up = await db.auth.admin.updateUserById(
+        u.id,
+        unused ? { password, email_confirm: true, app_metadata: { role: "employee", owner_id: user.id, temp_password: true } } : { app_metadata: { invite: { owner: user.id, team: biz } satisfies Invite } },
+      );
+      if (up.error) {
+        await db.from("members").delete().eq("id", u.id).eq("owner_id", user.id);
+        throw up.error;
+      }
+      if (unused) return ready(u.id);
+      notifyLater({
+        userId: u.id,
+        kind: "invite",
+        title: `دعوة للانضمام إلى فريق ${biz}`,
+        body: "افتحها واضغط «انضمام» لترى المهام المسندة إليك.",
+        url: "/join",
+        dedupeKey: `invite:${user.id}:${todayCairo()}`, // لا تتكرر في اليوم نفسه مهما أُلغيت وأُعيدت
+        email: { subject: `دعوة للانضمام إلى فريق ${biz}`, intro: `يدعوك ${biz} إلى فريقه لتتابع مهامك وتسلّمها من حسابك الحالي. ادخل ببريدك وكلمة مرورك المعتادة ثم اضغط «انضمام».`, cta: "عرض الدعوة", note: "إن لم تكن تعرف المُرسل فتجاهل الرسالة؛ لا يتغير شيء في حسابك قبل أن تقبل." },
+      });
+      revalidatePath("/", "layout");
+      return { ok: true, stamp: Date.now(), invited: { name: p.data!.name, email: p.data!.email } };
+    } catch (e) {
+      console.error("[team] existing", (e as Error).message);
+      return fail;
+    }
+  }
 }
 
 /** تعديل الاسم والمسمى والوصف الوظيفي. البريد هو حساب الدخول فلا يتغير من هنا. */
@@ -93,10 +149,10 @@ export async function updateMember(_: ActionState, fd: FormData): Promise<Action
   const p = memberEditSchema.safeParse(values);
   if (!p.success) return { ok: false, errors: fieldErrors(p.error), values };
   const db = supabaseAdmin();
-  const { data: old } = await db.from("members").select("title, job_description").eq("id", member.id).maybeSingle();
+  const { data: old } = await db.from("members").select("title, job_description, active").eq("id", member.id).maybeSingle();
   const { error } = await db.from("members").update(p.data).eq("id", member.id).eq("owner_id", user.id);
   if (error) return { ok: false, message: "تعذّر الحفظ. حاول مرة أخرى.", values };
-  if (p.data.job_description && (old?.job_description !== p.data.job_description || old?.title !== p.data.title))
+  if (old?.active && p.data.job_description && (old?.job_description !== p.data.job_description || old?.title !== p.data.title))
     notifyLater({ userId: member.id, kind: "job", title: old?.job_description ? "حُدّث وصفك الوظيفي" : "أُضيف وصفك الوظيفي", body: p.data.title ? `المسمى: ${p.data.title}` : undefined, url: "/my/account" });
   revalidatePath("/", "layout");
   return { ok: true, message: "تم حفظ بيانات الموظف.", stamp: Date.now() };
@@ -106,17 +162,28 @@ export async function updateMember(_: ActionState, fd: FormData): Promise<Action
 export async function resetMember(id: string): Promise<{ error: string } | { creds: Creds }> {
   const { user, member } = await ownMember(id);
   if (!member) return { error: "الموظف غير موجود أو حُذف." };
+  const account = await accountOf(member.id);
+  if (!account) return { error: "تعذّر تعيين كلمة مرور جديدة. حاول مرة أخرى." };
+  if (!isOwnedBy(account, user.id)) return { error: `يدخل ${member.name} بحسابه الخاص، فلا تتغير كلمة مروره من هنا. يستعيدها من «نسيت كلمة المرور؟» في صفحة الدخول.` };
   const password = tempPassword();
   const { error } = await supabaseAdmin().auth.admin.updateUserById(member.id, { password, app_metadata: { role: "employee", owner_id: user.id, temp_password: true } });
   return error ? { error: "تعذّر تعيين كلمة مرور جديدة. حاول مرة أخرى." } : { creds: { name: member.name, email: member.email, password } };
 }
 
 export async function setMemberActive(id: string, active: boolean): Promise<string | null> {
-  const { member } = await ownMember(id);
+  const { user, member } = await ownMember(id);
   if (!member) return "الموظف غير موجود أو حُذف.";
   const db = supabaseAdmin();
+  const account = await accountOf(member.id);
+  if (!account) return "تعذّر تحديث الحساب. حاول مرة أخرى.";
+  if (inviteOf(account)?.owner === user.id) return `لم يقبل ${member.name} الدعوة بعد.`;
   const { error } = await db.from("members").update({ active: !!active }).eq("id", member.id);
   if (error) return "تعذّر تحديث الحساب. حاول مرة أخرى.";
+  if (!isOwnedBy(account, user.id)) {
+    // حسابه الخاص: تتوقف عضويته في الفريق فقط، ويبقى دخوله إلى مساحته
+    revalidatePath("/", "layout");
+    return null;
+  }
   // العمود active هو الحكم في كل طلب؛ والحظر يمنع تسجيل الدخول نفسه
   const ban = await db.auth.admin.updateUserById(member.id, { ban_duration: active ? "none" : "876000h" });
   revalidatePath("/", "layout");
@@ -124,11 +191,27 @@ export async function setMemberActive(id: string, active: boolean): Promise<stri
 }
 
 export async function deleteMember(id: string): Promise<string | null> {
-  const { member } = await ownMember(id);
+  const { user, member } = await ownMember(id);
   if (!member) return null;
-  const { error } = await supabaseAdmin().auth.admin.deleteUser(member.id);
+  const db = supabaseAdmin();
+  const FAILED = "تعذّر حذف الموظف. حاول مرة أخرى.";
+  const account = await accountOf(member.id);
+  if (!account) return FAILED;
+  if (isOwnedBy(account, user.id)) {
+    const { error } = await db.auth.admin.deleteUser(member.id);
+    revalidatePath("/", "layout");
+    return error ? FAILED : null;
+  }
+  // حساب له صاحب: يخرج من الفريق أو تُلغى دعوته، ويبقى حسابه وبياناته كما كانت
+  const { error } = await db.from("members").delete().eq("id", member.id).eq("owner_id", user.id);
+  if (error) return FAILED;
+  const [up] = await Promise.all([
+    db.auth.admin.updateUserById(member.id, { app_metadata: { invite: null, ...(isLinked(account) ? { role: null, owner_id: null, linked: null, team: null } : {}) } }),
+    db.from("notifications").delete().eq("owner_id", member.id).like("url", "/my%"),
+  ]);
+  if (up.error) console.error("[team] unlink", up.error.message); // الصف حُذف فلا يرى شيئًا، و/stopped تعيده إلى مساحته
   revalidatePath("/", "layout");
-  return error ? "تعذّر حذف الموظف. حاول مرة أخرى." : null;
+  return null;
 }
 
 // ---------- طلبات الموظفين ----------

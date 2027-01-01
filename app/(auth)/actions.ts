@@ -27,11 +27,12 @@ export async function login(_: ActionState, fd: FormData): Promise<ActionState> 
     return { message: "البريد الإلكتروني أو كلمة المرور غير صحيحة.", values, errors: { password: " " } };
   }
   const next = safeNext(fd.get("next"));
+  if (data.user.app_metadata?.invite && next === "/") redirect("/join");
   redirect(data.user.app_metadata?.role === "employee" ? employeeHome(data.user, next) : next);
 }
 
 /** وجهة الموظف بعد الدخول: كلمة المرور أولًا إن كانت مؤقتة، ثم الصفحة التي طلبها من قسمه */
-const employeeHome = (u: User, next = "/my") => (u.app_metadata?.temp_password ? "/my/password" : /^\/my(\/|\?|$)/.test(next) ? next : "/my");
+const employeeHome = (u: User, next = "/my") => (u.app_metadata?.temp_password ? "/my/password" : /^\/(my|join)(\/|\?|$)/.test(next) ? next : "/my");
 
 export async function register(_: ActionState, fd: FormData): Promise<ActionState> {
   const values = formObject(fd);

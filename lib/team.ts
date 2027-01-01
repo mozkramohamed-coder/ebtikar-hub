@@ -7,6 +7,40 @@ import { supabaseAdmin } from "./supabase/admin";
 import { BUCKET } from "./work";
 
 export const isEmployee = (u: User) => u.app_metadata?.role === "employee";
+
+/** دعوة لصاحب حساب قائم، تُحفظ في app_metadata فلا يكتبها إلا الخادم */
+export interface Invite {
+  owner: string;
+  team: string;
+}
+export const inviteOf = (u: User) => (u.app_metadata?.invite as Invite | null | undefined) ?? null;
+/** انضم بحسابه الخاص: له مساحة مستقلة، وكلمة مروره وحسابه ملكه لا ملك صاحب الفريق */
+export const isLinked = (u: User) => u.app_metadata?.linked === true;
+/** حساب أنشأه صاحب النشاط لموظفه: هو وحده ما يصح تغيير كلمة مروره أو حذفه من هنا */
+export const isOwnedBy = (u: User, owner: string) => isEmployee(u) && !isLinked(u) && u.app_metadata?.owner_id === owner;
+
+/** حساب الدخول بهذا البريد. واجهة Supabase لا تبحث بالبريد، فنمر على الصفحات (ألف حساب في كل طلب) */
+export async function findAccount(email: string): Promise<User | null> {
+  const api = supabaseAdmin().auth.admin;
+  for (let page = 1, seen = 0; page <= 50; page++) {
+    const { data, error } = await api.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    const hit = data.users.find((u) => u.email?.toLowerCase() === email);
+    if (hit) return hit;
+    seen += data.users.length;
+    const total = (data as { total?: number }).total;
+    if (!data.users.length || (total && seen >= total)) return null;
+  }
+  return null;
+}
+
+/** الموظفون غير المفعّلين نوعان: موقوف، ومدعو لم يقبل بعد. نسأل عن هؤلاء وحدهم، وهم قلة */
+export async function pendingInvites(owner: string, inactive: string[]): Promise<Set<string>> {
+  if (!inactive.length || !process.env.SUPABASE_SERVICE_ROLE_KEY) return new Set();
+  const api = supabaseAdmin().auth.admin;
+  const users = await Promise.all(inactive.map((id) => api.getUserById(id).then((r) => r.data.user, () => null)));
+  return new Set(users.filter((u) => u && inviteOf(u)?.owner === owner).map((u) => u!.id));
+}
 /** الجدول غير موجود: لم يُشغَّل ملف 004_team.sql بعد */
 export const tableMissing = (e: { code?: string } | null | undefined) => e?.code === "PGRST205" || e?.code === "42P01";
 

@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { fmtMonth } from "@/lib/format";
 import { Sheet } from "./modal";
 import { AssignPanel } from "./forms/assign-form";
-import { CredsPanel, MemberForm } from "./forms/member-form";
+import { CredsPanel, InvitedPanel, MemberForm } from "./forms/member-form";
 import { TaskForm } from "./forms/task-form";
 import { PaymentForm } from "./forms/payment-form";
 import { ClientForm } from "./forms/client-form";
@@ -47,10 +47,11 @@ export type FormReq =
   | { kind: "salary"; item?: Payslip; row: PayrollRow }
   | { kind: "balances"; item?: undefined; now: Record<Method, number> }
   | { kind: "creds"; item?: undefined; creds: Creds }
+  | { kind: "invited"; item?: undefined; who: { name: string; email: string } }
   | { kind: "assign"; item: Task };
 export type FormKind = FormReq["kind"];
 /** النماذج التي تُفتح فارغة من أي زر إضافة */
-export type AddKind = Exclude<FormKind, "assign" | "creds" | "salary" | "balances">;
+export type AddKind = Exclude<FormKind, "assign" | "creds" | "invited" | "salary" | "balances">;
 
 const TITLES: Record<FormKind, [string, string]> = {
   task: ["مهمة جديدة", "تعديل المهمة"],
@@ -67,6 +68,7 @@ const TITLES: Record<FormKind, [string, string]> = {
   salary: ["صرف المرتب", "تعديل المرتب"],
   balances: ["ما معك الآن", ""],
   creds: ["بيانات الدخول", ""],
+  invited: ["أُرسلت الدعوة", ""],
   assign: ["إسناد المهمة", "متابعة التنفيذ"],
 };
 
@@ -125,6 +127,8 @@ export function FormHost() {
             return <BalancesForm now={req.now} onDone={close} />;
           case "creds":
             return <CredsPanel creds={req.creds} onDone={close} />;
+          case "invited":
+            return <InvitedPanel who={req.who} onDone={close} />;
           case "assign":
             return <AssignPanel task={req.item} onDone={close} />;
         }
