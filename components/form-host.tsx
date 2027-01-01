@@ -7,9 +7,10 @@ import { CredsPanel, MemberForm } from "./forms/member-form";
 import { TaskForm } from "./forms/task-form";
 import { PaymentForm } from "./forms/payment-form";
 import { ClientForm } from "./forms/client-form";
+import { LogosForm } from "./forms/logos-form";
 import { AppointmentForm, ExpenseForm, PackageForm } from "./forms/misc-forms";
 import type { Creds } from "@/app/team-actions";
-import type { Appointment, Client, Expense, Package, Payment, Task } from "@/lib/types";
+import type { Appointment, Client, Expense, Member, Package, Payment, Task } from "@/lib/types";
 
 export interface FormDefaults {
   client?: string;
@@ -25,7 +26,8 @@ export type FormReq =
   | { kind: "package"; item?: Package; defaults?: FormDefaults }
   | { kind: "expense"; item?: Expense; defaults?: FormDefaults }
   | { kind: "appointment"; item?: Appointment; defaults?: FormDefaults }
-  | { kind: "member"; item?: undefined; defaults?: FormDefaults }
+  | { kind: "member"; item?: Member; defaults?: FormDefaults }
+  | { kind: "logos"; item?: undefined; defaults?: FormDefaults }
   | { kind: "creds"; item?: undefined; creds: Creds }
   | { kind: "assign"; item: Task };
 export type FormKind = FormReq["kind"];
@@ -37,7 +39,8 @@ const TITLES: Record<FormKind, [string, string]> = {
   package: ["باقة جديدة", "تعديل الباقة"],
   expense: ["مصروف جديد", "تعديل المصروف"],
   appointment: ["موعد جديد", "تعديل الموعد"],
-  member: ["إضافة موظف", ""],
+  member: ["إضافة موظف", "بيانات الموظف"],
+  logos: ["شعارات العملاء", ""],
   creds: ["بيانات الدخول", ""],
   assign: ["إسناد المهمة", "متابعة التنفيذ"],
 };
@@ -79,7 +82,9 @@ export function FormHost() {
           case "appointment":
             return <AppointmentForm appt={req.item} defaults={req.defaults} onDone={close} />;
           case "member":
-            return <MemberForm />;
+            return <MemberForm member={req.item} onDone={close} />;
+          case "logos":
+            return <LogosForm onDone={close} />;
           case "creds":
             return <CredsPanel creds={req.creds} onDone={close} />;
           case "assign":

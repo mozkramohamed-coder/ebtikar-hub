@@ -11,6 +11,7 @@ export default function Loading() {
           <Skeleton className="mt-2 h-4 w-64 max-w-full" />
         </div>
       </div>
+      <Skeleton className="mb-3 h-11 w-full md:mb-4 md:max-w-lg" rounded="rounded-xl" />
       <SkeletonStats />
       <div className="mt-6 grid gap-6 items-start xl:grid-cols-[minmax(0,1fr)_380px]">
         <SkeletonRows rows={6} />

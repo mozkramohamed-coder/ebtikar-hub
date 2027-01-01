@@ -98,7 +98,7 @@ export interface DueItem {
   due: string | null;
 }
 
-export function dueItems(d: Data, ids: Set<string>): DueItem[] {
+export function dueItems(d: Pick<Data, "tasks" | "packages" | "ledgers">, ids: Set<string>): DueItem[] {
   const out: DueItem[] = [];
   for (const t of d.tasks) {
     if (!ids.has(t.client_id) || t.package_id) continue;

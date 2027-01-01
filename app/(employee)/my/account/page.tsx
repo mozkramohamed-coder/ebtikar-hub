@@ -1,9 +1,10 @@
-import { Bell, LogOut, Shield } from "lucide-react";
+import { Bell, Briefcase, LogOut, Shield } from "lucide-react";
 import { changePassword } from "@/app/(auth)/actions";
 import { requireUser } from "@/lib/data";
-import { businessName, requireEmployee } from "@/lib/employee";
+import { businessName, myJob, requireEmployee } from "@/lib/employee";
 import { ActionForm, Field, Submit } from "@/components/form";
 import { NotificationSettings } from "@/components/notification-settings";
+import { RichText } from "@/components/rich-text";
 import { PasswordInput } from "@/components/password";
 import { Avatar, PageHeader } from "@/components/ui";
 
@@ -11,7 +12,7 @@ export const metadata = { title: "حسابي" };
 
 export default async function AccountPage() {
   const [me, { sb, user }] = await Promise.all([requireEmployee(), requireUser()]);
-  const [{ data: prefs }, biz] = await Promise.all([sb.from("profiles").select("notify_email, notify_push, daily_digest_hour").eq("id", user.id).maybeSingle(), businessName(me.ownerId)]);
+  const [{ data: prefs }, biz, job] = await Promise.all([sb.from("profiles").select("notify_email, notify_push, daily_digest_hour").eq("id", user.id).maybeSingle(), businessName(me.ownerId), myJob()]);
   return (
     <>
       <PageHeader title="حسابي" />
@@ -20,12 +21,21 @@ export default async function AccountPage() {
           <Avatar name={me.name} className="size-12" />
           <div className="min-w-0 flex-1">
             <p className="truncate font-bold">{me.name}</p>
+            {job.title && <p className="text-sm font-semibold text-b-700">{job.title}</p>}
             <p className="truncate text-right text-[13px] text-ink-3" dir="ltr">
               {me.email}
             </p>
             <p className="truncate text-[13px] text-ink-3">فريق {biz}</p>
           </div>
         </section>
+        {job.job_description && (
+          <section className="card p-4 sm:p-5" id="job">
+            <h2 className="mb-2 flex items-center gap-2 text-lg font-bold">
+              <Briefcase className="size-5 text-b-600" aria-hidden /> الوصف الوظيفي
+            </h2>
+            <RichText text={job.job_description} className="text-ink-2" />
+          </section>
+        )}
         <section id="notifications" className="card scroll-mt-20 p-4 sm:p-5">
           <h2 className="mb-4 flex items-center gap-2 text-lg font-bold">
             <Bell className="size-5 text-b-600" aria-hidden /> الإشعارات

@@ -6,7 +6,11 @@ import { notifyLater } from "@/lib/notify";
 import { myTask, requireEmployee } from "@/lib/employee";
 import { count } from "@/lib/plural";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import type { ActionState } from "@/app/actions";
+import { fmtDate, money } from "@/lib/format";
+import { MAX_PENDING, REQUEST_TYPES } from "@/lib/requests";
 import { storedFiles, taskFolder } from "@/lib/team";
+import { fieldErrors, formObject, requestSchema } from "@/lib/validation";
 import { BUCKET, cleanName, fileExt, fileProblem, MAX_DELIVERIES, MAX_FILES, MAX_TASK_BYTES, MAX_TASK_FILES, normUrl } from "@/lib/work";
 
 // كل إجراء هنا يتحقق أولًا أن المهمة مسندة للموظف الحالي، ولا يثق بأي قيمة يرسلها المتصفح.
@@ -117,4 +121,49 @@ export async function submitWork(taskId: string, input: z.input<typeof Submit>):
     console.error("[work] submit", (e as Error).message);
     return { error: FAIL };
   }
+}
+
+// ---------- الطلبات ----------
+/** يرسل طلب الموظف إلى مديره (صاحب الحساب) */
+export async function sendRequest(_: ActionState, fd: FormData): Promise<ActionState> {
+  const me = await requireEmployee();
+  const values = formObject(fd);
+  const p = requestSchema.safeParse(values);
+  if (!p.success) return { ok: false, errors: fieldErrors(p.error), values };
+  const { type, details } = p.data;
+  // الحقول التي لا تخص نوع الطلب لا تُحفظ
+  const dates = type === "leave" || type === "deadline" ? { date_from: p.data.date_from, date_to: type === "leave" ? p.data.date_to : null } : {};
+  const amount = (type === "advance" || type === "tools") && p.data.amount > 0 ? p.data.amount : null;
+  const db = supabaseAdmin();
+  const { count: pending } = await db.from("member_requests").select("id", { count: "exact", head: true }).eq("member_id", me.id).eq("status", "pending");
+  if ((pending ?? 0) >= MAX_PENDING) return { ok: false, message: "لديك طلبات كثيرة بانتظار الرد. انتظر الرد عليها أو ألغِ بعضها.", values };
+  const { data, error } = await db.from("member_requests").insert({ owner_id: me.ownerId, member_id: me.id, type, details, amount, ...dates }).select("id").single();
+  if (error) {
+    console.error("[request]", error.message);
+    return { ok: false, message: "تعذّر إرسال الطلب. ما كتبته ما زال هنا؛ حاول مرة أخرى.", values };
+  }
+  const label = REQUEST_TYPES[type];
+  const when = dates.date_from ? [fmtDate(dates.date_from), dates.date_to && dates.date_to !== dates.date_from ? fmtDate(dates.date_to) : ""].filter(Boolean).join(" – ") : "";
+  notifyLater({
+    userId: me.ownerId,
+    kind: "request",
+    title: `طلب من ${me.name}: ${label}`,
+    body: [when, amount ? money(amount) : "", details].filter(Boolean).join(" · ").slice(0, 300),
+    url: "/team?tab=requests",
+    dedupeKey: `request:${data.id}`,
+    email: {
+      subject: `طلب من ${me.name}: ${label}`,
+      lines: [{ label: "الموظف", value: me.name }, { label: "الطلب", value: label }, ...(when ? [{ label: "التاريخ", value: when }] : []), ...(amount ? [{ label: "المبلغ", value: money(amount) }] : [])],
+      cta: "الرد على الطلب",
+    },
+  });
+  revalidatePath("/my", "layout");
+  return { ok: true, message: "وصل طلبك إلى مديرك، وسيصلك إشعار بالرد.", stamp: Date.now() };
+}
+
+export async function cancelRequest(id: string): Promise<string | null> {
+  const me = await requireEmployee();
+  const { data, error } = await supabaseAdmin().from("member_requests").update({ status: "cancelled" }).eq("id", z.string().uuid().parse(id)).eq("member_id", me.id).eq("status", "pending").select("id").maybeSingle();
+  revalidatePath("/my", "layout");
+  return error ? "تعذّر الإلغاء. حاول مرة أخرى." : data ? null : "رُدّ على هذا الطلب بالفعل.";
 }

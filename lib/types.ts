@@ -2,6 +2,7 @@ export type TaskStatus = "todo" | "doing" | "review" | "done";
 export type TaskType = string; // design | photo | video | web | other | custom
 export type Method = "cash" | "vodafone" | "instapay" | "bank";
 export type BillingType = "piece" | "monthly";
+export type ClientKind = "company" | "person";
 
 export interface Client {
   id: string;
@@ -13,6 +14,16 @@ export interface Client {
   notes: string | null;
   archived: boolean;
   created_at: string;
+  // تفاصيل 005_clients_strategy.sql؛ غير موجودة قبل تشغيله
+  kind?: ClientKind | null;
+  contact_name?: string | null;
+  email?: string | null;
+  website?: string | null;
+  address?: string | null;
+  about?: string | null;
+  /** يوم الدفع من كل شهر */
+  pay_day?: number | null;
+  logo_path?: string | null;
 }
 
 export interface Task {
@@ -45,6 +56,8 @@ export interface Member {
   email: string;
   active: boolean;
   created_at: string;
+  title?: string | null;
+  job_description?: string | null;
 }
 
 export interface Package {

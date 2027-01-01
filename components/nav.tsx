@@ -14,6 +14,8 @@ import { Avatar, Logo } from "./ui";
 interface Counts {
   open: number;
   unread: number;
+  /** طلبات موظفين بانتظار الرد */
+  requests: number;
 }
 const active = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
 const quick = QUICK_ADD.map((a) => ({ label: a.label, icon: a.icon, ...(a.kind ? { onSelect: () => openForm({ kind: a.kind }) } : { href: a.href }) }));
@@ -42,7 +44,7 @@ function NavList({ onNavigate, counts }: { onNavigate?: () => void; counts: Coun
   };
   return (
     <nav className="flex flex-col gap-1" aria-label="القائمة الرئيسية">
-      {NAV.map((x) => item(x, x.href === "/tasks" ? counts.open : 0))}
+      {NAV.map((x) => item(x, x.href === "/tasks" ? counts.open : x.href === "/team" ? counts.requests : 0))}
       <span className="my-3 h-px bg-white/10" />
       {item({ href: "/notifications", label: "الإشعارات", icon: Bell }, counts.unread, "bg-bad text-white")}
       {item({ href: "/settings", label: "الإعدادات", icon: Settings })}

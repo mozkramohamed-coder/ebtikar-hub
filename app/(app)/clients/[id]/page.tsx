@@ -18,22 +18,24 @@ import { PayButton } from "@/components/pay-button";
 import { PackageToggle } from "@/components/package-toggle";
 import { SubscriptionsBanner } from "@/components/recurring";
 import { TaskRow } from "@/components/task-row";
-import { Avatar, Badge, Empty, Progress, Section, StatCard, Stats } from "@/components/ui";
+import { Segmented } from "@/components/filters";
+import { Badge, ClientAvatar, Empty, Progress, Section, StatCard, Stats } from "@/components/ui";
+import { ClientDetails, ShareTab, StrategyTab } from "./tabs";
 
-type P = { params: Promise<{ id: string }> };
+type P = { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> };
 
-export async function generateMetadata({ params }: P): Promise<Metadata> {
+export async function generateMetadata({ params }: Pick<P, "params">): Promise<Metadata> {
   const { id } = await params;
   return { title: (await getData()).clientMap.get(id)?.name ?? "العميل" };
 }
 
 const SHOWN = 15;
 
-export default async function ClientPage({ params }: P) {
-  const { id } = await params;
-  const d = await getData();
+export default async function ClientPage({ params, searchParams }: P) {
+  const [{ id }, sp, d] = await Promise.all([params, searchParams, getData()]);
   const c = d.clientMap.get(id);
   if (!c) notFound();
+  const tab = d.hub && (sp.tab === "strategy" || sp.tab === "share") ? sp.tab : "";
   const l = d.ledgers.get(id)!;
   // المفتوح أولًا بالأقرب موعدًا، ثم أحدث ما سُلّم
   const tasks = d.tasks
@@ -49,31 +51,8 @@ export default async function ClientPage({ params }: P) {
   const waText = l.remaining > 0 ? duesText(c.name, dues, l.remaining, d.profile?.business_name) : null;
   const subs = dueSubscriptions([c], pkgs, d.today).map((x) => ({ id: x.id, name: x.name, fee: x.monthly_fee ?? 0 }));
 
-  return (
+  const overview = () => (
     <>
-      <Link href="/clients" className="mb-3 inline-flex h-9 items-center gap-1 text-sm font-semibold text-ink-2 hover:text-b-700">
-        <ArrowRight className="size-4" aria-hidden /> العملاء
-      </Link>
-      <div className="card mb-3 flex flex-wrap items-center gap-4 p-4 md:mb-4 md:p-5">
-        <Avatar name={c.name} className="size-14 text-xl" />
-        <div className="min-w-0 flex-1 basis-56">
-          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold md:text-2xl">
-            <span className="min-w-0 break-words">{c.name}</span>
-            {c.archived && <Badge className="bg-surface-2 text-ink-2">مؤرشف</Badge>}
-          </h1>
-          <p className="mt-1 flex flex-wrap items-center gap-x-3 text-sm text-ink-2">
-            {c.field && <span>{c.field}</span>}
-            <span>{c.billing_type === "monthly" ? `اشتراك شهري ${money(c.monthly_fee ?? 0)}` : "بالقطعة"}</span>
-            {c.phone && (
-              <a href={`tel:${c.phone}`} className="num inline-flex items-center gap-1 hover:text-b-700" dir="ltr">
-                <Phone className="size-3.5" aria-hidden /> {c.phone}
-              </a>
-            )}
-          </p>
-        </div>
-        <ClientActions client={c} waText={waText} />
-      </div>
-
       <Stats>
         <StatCard icon={ListChecks} label="إجمالي العمل" value={<Amount n={l.total} />} hint={tasks.length ? count(tasks.length, "task") : "لا مهام بعد"} />
         <StatCard icon={Banknote} tone="ok" label="المدفوع" value={<Amount n={l.paid} />} hint={pays.length ? count(pays.length, "payment") : "لا دفعات بعد"} />
@@ -132,8 +111,9 @@ export default async function ClientPage({ params }: P) {
         </Section>
 
         <div className="grid min-w-0 gap-5 md:gap-6">
+          <ClientDetails c={c} />
           {c.notes && (
-            <Section title="ملاحظات">
+            <Section title="ملاحظات" hint="خاصة بك">
               <p className="whitespace-pre-line text-sm leading-7 break-words text-ink-2">{c.notes}</p>
             </Section>
           )}
@@ -201,6 +181,50 @@ export default async function ClientPage({ params }: P) {
           </Section>
         </div>
       </div>
+    </>
+  );
+
+  return (
+    <>
+      <Link href="/clients" className="mb-3 inline-flex h-9 items-center gap-1 text-sm font-semibold text-ink-2 hover:text-b-700">
+        <ArrowRight className="size-4" aria-hidden /> العملاء
+      </Link>
+      <div className="card mb-3 flex flex-wrap items-center gap-4 p-4 md:mb-4 md:p-5">
+        <ClientAvatar name={c.name} logo={c.logo_path} className={c.logo_path ? "size-16 md:size-20" : "size-14 text-xl"} eager />
+        <div className="min-w-0 flex-1 basis-56">
+          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold md:text-2xl">
+            <span className="min-w-0 break-words">{c.name}</span>
+            {c.archived && <Badge className="bg-surface-2 text-ink-2">مؤرشف</Badge>}
+          </h1>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 text-sm text-ink-2">
+            {c.field && <span>{c.field}</span>}
+            <span>{c.billing_type === "monthly" ? `اشتراك شهري ${money(c.monthly_fee ?? 0)}` : "بالقطعة"}</span>
+            {c.phone && (
+              <a href={`tel:${c.phone}`} className="num inline-flex items-center gap-1 hover:text-b-700" dir="ltr">
+                <Phone className="size-3.5" aria-hidden /> {c.phone}
+              </a>
+            )}
+          </p>
+        </div>
+        <ClientActions client={c} waText={waText} />
+      </div>
+      {d.hub && (
+        <div className="mb-3 md:mb-4 md:max-w-lg">
+          <Segmented
+            base={`/clients/${id}`}
+            params={{}}
+            name="tab"
+            label="أقسام ملف العميل"
+            current={tab}
+            options={[
+              { value: "", label: "نظرة عامة" },
+              { value: "strategy", label: "الاستراتيجية" },
+              { value: "share", label: "صفحة العميل" },
+            ]}
+          />
+        </div>
+      )}
+      {tab === "strategy" ? <StrategyTab id={id} /> : tab === "share" ? <ShareTab id={id} /> : overview()}
     </>
   );
 }

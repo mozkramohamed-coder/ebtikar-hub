@@ -12,7 +12,11 @@ const config: NextConfig = {
   poweredByHeader: false,
   experimental: { serverActions: { bodySizeLimit: "5mb" } },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // رابط العميل سر بذاته: لا يُرسل لأي موقع يفتحه منه، ولا يُفهرس
+      { source: "/c/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
+    ];
   },
 };
 

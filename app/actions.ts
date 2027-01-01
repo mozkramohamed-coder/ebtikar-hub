@@ -10,6 +10,7 @@ import { clientLedger, PKG_PREFIX } from "@/lib/balance";
 import { cairoToIso, money } from "@/lib/format";
 import {
   appointmentSchema,
+  CLIENT_EXTRA,
   clientSchema,
   expenseSchema,
   fieldErrors,
@@ -20,6 +21,8 @@ import {
   taskFormSchema,
   type FieldErrors,
 } from "@/lib/validation";
+import { dropLogo, storeLogo } from "@/lib/client-files";
+import { strategyKey } from "@/lib/strategy";
 import { assignTask, notifyApproved, purgeTaskFiles } from "@/lib/team";
 import type { TaskStatus } from "@/lib/types";
 
@@ -58,27 +61,44 @@ const idOf = (fd: FormData) => {
 async function save<S extends z.ZodTypeAny>(
   schema: S,
   fd: FormData,
-  run: (data: z.output<S>, id: string | null) => PromiseLike<{ error: { message: string } | null; data?: unknown }>,
+  run: (data: z.output<S>, id: string | null) => PromiseLike<{ error: { message: string; show?: boolean } | null; data?: unknown }>,
   okMessage: string,
 ): Promise<ActionState> {
   const values = formObject(fd);
   const parsed = schema.safeParse(values);
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error), values, message: "راجع الحقول المحددة باللون الأحمر." };
   const { error, data } = await run(parsed.data, idOf(fd));
-  if (error) return { ...dbError(error.message), values };
+  if (error) return { ...(error.show ? { ok: false, message: error.message } : dbError(error.message)), values };
   refresh();
   return { ok: true, message: okMessage, stamp: Date.now(), id: (data as { id?: string } | null | undefined)?.id };
 }
 
 // ---------- العملاء ----------
 export async function saveClient(_: ActionState, fd: FormData): Promise<ActionState> {
-  const { sb } = await requireUser();
+  const { sb, user } = await requireUser();
+  const extra = fd.has("about"); // الحقول الجديدة تظهر بعد تشغيل 005_clients_strategy.sql فقط
   return save(
     clientSchema,
     fd,
-    (d, id) => {
-      const row = { ...d, monthly_fee: d.billing_type === "monthly" ? d.monthly_fee : null };
-      return id ? sb.from("clients").update(row).eq("id", id) : sb.from("clients").insert(row);
+    async (d, id) => {
+      const row: Record<string, unknown> = { ...d, monthly_fee: d.billing_type === "monthly" ? d.monthly_fee : null };
+      if (!extra) {
+        for (const k of CLIENT_EXTRA) delete row[k];
+        return id ? sb.from("clients").update(row).eq("id", id) : sb.from("clients").insert(row);
+      }
+      const file = fd.get("logo");
+      const fresh = file instanceof File && file.size > 0;
+      const change = fresh || fd.get("logo_remove") === "1";
+      const old = id && change ? (await sb.from("clients").select("logo_path").eq("id", id).maybeSingle()).data?.logo_path : null;
+      if (fresh) {
+        const r = await storeLogo(user.id, file);
+        if ("error" in r) return { error: { message: r.error, show: true } };
+        row.logo_path = r.path;
+      } else if (change) row.logo_path = null;
+      const res = id ? await sb.from("clients").update(row).eq("id", id) : await sb.from("clients").insert(row);
+      // فشل الحفظ: نحذف ما رفعناه. نجح: نحذف الشعار السابق
+      if (change) dropLogo(user.id, res.error ? (row.logo_path as string | null) : old);
+      return res;
     },
     idOf(fd) ? "تم حفظ بيانات العميل." : "تمت إضافة العميل.",
   );
@@ -94,9 +114,12 @@ export async function archiveClient(id: string, archived: boolean) {
 export async function deleteClient(id: string) {
   const { sb, user } = await requireUser();
   const cid = z.string().uuid().parse(id);
-  const { data: own } = await sb.from("tasks").select("id").eq("client_id", cid);
+  const [{ data: own }, { data: c }] = await Promise.all([sb.from("tasks").select("id").eq("client_id", cid), sb.from("clients").select("logo_path").eq("id", cid).maybeSingle()]);
   const { error } = await sb.from("clients").delete().eq("id", cid);
-  if (!error) purgeTaskFiles(user.id, (own ?? []).map((t) => t.id));
+  if (!error) {
+    purgeTaskFiles(user.id, [...(own ?? []).map((t) => t.id), strategyKey(cid)]);
+    dropLogo(user.id, c?.logo_path);
+  }
   refresh();
   return error ? "تعذّر حذف العميل." : null;
 }

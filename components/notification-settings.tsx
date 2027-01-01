@@ -4,23 +4,8 @@ import { useEffect, useState, useTransition } from "react";
 import { BellRing, Loader2, Mail, Send, Smartphone } from "lucide-react";
 import { savePrefs } from "@/app/notify-actions";
 import { disablePush, enablePush, isStandalone, pushKeyBroken, pushReady, pushSupported, sendTestPush, TEST_ACTION } from "./pwa";
+import { Switch } from "./switch";
 import { toast } from "./toast";
-
-function Toggle({ on, onChange, label, hint, icon: Icon }: { on: boolean; onChange: (v: boolean) => void; label: string; hint: string; icon: typeof Mail }) {
-  return (
-    <label className="flex cursor-pointer items-start gap-3 py-3">
-      <Icon className="mt-0.5 size-5 shrink-0 text-b-600" />
-      <span className="flex-1">
-        <span className="block font-semibold">{label}</span>
-        <span className="block text-sm text-ink-3">{hint}</span>
-      </span>
-      <input type="checkbox" role="switch" checked={on} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
-      <span aria-hidden className={`relative mt-1 h-6 w-11 shrink-0 rounded-full transition ${on ? "bg-b-600" : "bg-line-2"} peer-focus-visible:ring-4 peer-focus-visible:ring-b-100`}>
-        <span className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${on ? "start-[22px]" : "start-0.5"}`} />
-      </span>
-    </label>
-  );
-}
 
 export function NotificationSettings({ initial, employee = false }: { employee?: boolean; initial: { notify_email: boolean; notify_push: boolean; daily_digest_hour: number } }) {
   const [prefs, setPrefs] = useState(initial);
@@ -113,8 +98,8 @@ export function NotificationSettings({ initial, employee = false }: { employee?:
         </div>
       </div>
       <div className="divide-y divide-line">
-        <Toggle icon={BellRing} label="الإشعارات الفورية" hint={employee ? "المهام الجديدة، وطلبات التعديل، والمواعيد." : "المهام المتأخرة، والمواعيد قبلها بساعة، وتسليمات الموظفين."} on={prefs.notify_push} onChange={(v) => update({ notify_push: v })} />
-        <Toggle icon={Mail} label={employee ? "رسائل البريد" : "ملخص يومي بالبريد"} hint={employee ? "نسخة من التنبيهات على بريدك. تنبيهات الأمان تُرسل دائمًا." : "رسالة صباحية بمهام اليوم والمتأخرات والمستحقات. تنبيهات الأمان تُرسل دائمًا."} on={prefs.notify_email} onChange={(v) => update({ notify_email: v })} />
+        <Switch icon={BellRing} label="الإشعارات الفورية" hint={employee ? "المهام الجديدة، وطلبات التعديل، والمواعيد." : "المهام المتأخرة، والمواعيد قبلها بساعة، وتسليمات الموظفين."} on={prefs.notify_push} onChange={(v) => update({ notify_push: v })} />
+        <Switch icon={Mail} label={employee ? "رسائل البريد" : "ملخص يومي بالبريد"} hint={employee ? "نسخة من التنبيهات على بريدك. تنبيهات الأمان تُرسل دائمًا." : "رسالة صباحية بمهام اليوم والمتأخرات والمستحقات. تنبيهات الأمان تُرسل دائمًا."} on={prefs.notify_email} onChange={(v) => update({ notify_email: v })} />
         <label className="flex items-center gap-3 py-3">
           <span className="flex-1 font-semibold">وقت الملخص اليومي</span>
           <select className="field-input h-10 w-32" value={prefs.daily_digest_hour} onChange={(e) => update({ daily_digest_hour: Number(e.target.value) })}>

@@ -10,7 +10,7 @@ import { Amount, CountUp } from "@/components/count-up";
 import { FixedExpensesBanner, SubscriptionsBanner } from "@/components/recurring";
 import { TaskRow } from "@/components/task-row";
 import { ToastOnLoad } from "@/components/toast";
-import { Avatar, Empty, PageHeader, Progress, Section, StatCard, Stats } from "@/components/ui";
+import { ClientAvatar, Empty, PageHeader, Progress, Section, StatCard, Stats } from "@/components/ui";
 
 export const metadata = { title: "الرئيسية" };
 
@@ -194,7 +194,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                     {debtors.slice(0, 5).map(({ c, r }) => (
                       <li key={c.id}>
                         <Link href={`/clients/${c.id}`} className="flex items-center gap-3 rounded-xl p-2 transition-colors hover:bg-page">
-                          <Avatar name={c.name} />
+                          <ClientAvatar name={c.name} logo={c.logo_path} />
                           <span className="min-w-0 flex-1 truncate font-semibold">{c.name}</span>
                           <span className="num font-bold text-warn-ink">{fmtNum(r)}</span>
                         </Link>

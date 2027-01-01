@@ -1,14 +1,17 @@
-import { getData } from "@/lib/data";
+import { getData, requireUser } from "@/lib/data";
 import { METHOD_LABELS, STATUS_LABELS, typeLabel } from "@/lib/constants";
 import { fmtDateFull, toCairoDate } from "@/lib/format";
 import { SHEETS } from "@/lib/backup";
+import { fetchAll } from "@/lib/fetch-all";
+import type { StrategySection } from "@/lib/strategy";
 import { buildXlsx, tableSheet, xlsxResponse } from "@/lib/xlsx";
 
 export const dynamic = "force-dynamic";
 
 /** نسخة احتياطية كاملة بنفس صيغة ملف الاستيراد، فيمكن رفعها مرة أخرى كما هي */
 export async function GET() {
-  const d = await getData();
+  const [d, { sb }] = await Promise.all([getData(), requireUser()]);
+  const strategies = d.hub ? await fetchAll<{ client_id: string; sections: StrategySection[] }>((a, b) => sb.from("client_strategies").select("client_id, sections").order("client_id").range(a, b)) : [];
   const name = (id: string | null) => (id ? d.clientMap.get(id)?.name ?? "" : "");
   const pkgName = new Map(d.packages.map((k) => [k.id, k.name]));
   const note = `نسخة احتياطية • ${fmtDateFull(d.today)}`;
@@ -25,6 +28,13 @@ export async function GET() {
       { header: H("clients", 2), width: 18, value: (c) => c.field ?? "" },
       { header: H("clients", 3), width: 8, value: (c) => (c.billing_type === "monthly" ? "شهري" : "") },
       { header: H("clients", 4), width: 40, kind: "note", value: (c) => c.notes ?? "" },
+      { header: H("clients", 5), width: 11, value: (c) => (c.kind === "company" ? "شركة" : c.kind === "person" ? "شخص" : "") },
+      { header: H("clients", 6), width: 10, value: (c) => (c.pay_day ? String(c.pay_day) : "") },
+      { header: H("clients", 7), width: 18, value: (c) => c.contact_name ?? "" },
+      { header: H("clients", 8), width: 24, value: (c) => c.email ?? "" },
+      { header: H("clients", 9), width: 26, value: (c) => c.website ?? "" },
+      { header: H("clients", 10), width: 26, value: (c) => c.address ?? "" },
+      { header: H("clients", 11), width: 40, kind: "note", value: (c) => c.about ?? "" },
     ], d.clients),
     tableSheet(SHEETS.tasks.name, [SHEETS.tasks.name, note], [
       { header: H("tasks", 0), width: 13, kind: "date", value: (t) => toCairoDate(t.created_at) },
@@ -60,6 +70,15 @@ export async function GET() {
       { header: H("appointments", 1), width: 22, value: (a) => name(a.client_id) },
       { header: H("appointments", 2), width: 34, value: (a) => a.title },
     ], d.appointments),
+    ...(strategies.length
+      ? [
+          tableSheet(SHEETS.strategies.name, [SHEETS.strategies.name, note], [
+            { header: H("strategies", 0), width: 22, value: (s) => s.client },
+            { header: H("strategies", 1), width: 24, value: (s) => s.title },
+            { header: H("strategies", 2), width: 80, kind: "note", value: (s) => s.body },
+          ], strategies.flatMap((s) => s.sections.map((x) => ({ client: name(s.client_id), ...x })))),
+        ]
+      : []),
   ];
   return xlsxResponse(buildXlsx(sheets), `ebtikar-backup-${d.today}.xlsx`, `نسخة احتياطية ابتكار ${d.today}.xlsx`);
 }

@@ -2,14 +2,75 @@
 
 import { useEffect, useState } from "react";
 import { Copy, MessageCircle, Share2 } from "lucide-react";
-import { createMember, type Creds } from "@/app/team-actions";
+import { createMember, updateMember, type Creds } from "@/app/team-actions";
 import type { ActionState } from "@/app/actions";
+import { JOB_TEMPLATES } from "@/lib/job-templates";
+import type { Member } from "@/lib/types";
 import { credsText } from "@/lib/work";
-import { ActionForm, Alert, Field, Input, Submit } from "../form";
+import { useApp } from "../app-context";
+import { ActionForm, Alert, Field, Input, Submit, Textarea } from "../form";
+import { confirm } from "../modal";
 import { openForm } from "../form-host";
 import { toast } from "../toast";
 
-export function MemberForm() {
+/** المسمى والوصف الوظيفي، مع نماذج جاهزة تملأ الخانتين */
+function JobFields({ member }: { member?: Member }) {
+  const fill = async (t: (typeof JOB_TEMPLATES)[number]) => {
+    const box = document.querySelector("dialog.sheet[open] form");
+    const title = box?.querySelector<HTMLInputElement>("[name=title]");
+    const text = box?.querySelector<HTMLTextAreaElement>("[name=job_description]");
+    if (!title || !text) return;
+    const own = text.value.trim() && !JOB_TEMPLATES.some((x) => x.text === text.value);
+    if (own && !(await confirm({ title: "استبدال الوصف الحالي؟", text: `سيحل وصف «${t.title}» محل ما كتبته.`, confirmLabel: "استبدال" }))) return;
+    title.value = t.title;
+    text.value = t.text;
+    for (const el of [title, text]) el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  return (
+    <>
+      <div>
+        <p className="mb-1.5 text-sm font-semibold">ابدأ من وصف جاهز</p>
+        <div className="flex flex-wrap gap-2">
+          {JOB_TEMPLATES.map((t) => (
+            <button key={t.title} type="button" className="chip" onClick={() => void fill(t)}>
+              {t.title}
+            </button>
+          ))}
+        </div>
+      </div>
+      <Field name="title" label="المسمى الوظيفي">
+        <Input name="title" defaultValue={member?.title ?? ""} placeholder="مثال: مصمم جرافيك" autoComplete="off" />
+      </Field>
+      <Field name="job_description" label="الوصف الوظيفي" hint="يظهر للموظف في صفحة «حسابي».">
+        <Textarea name="job_description" rows={9} defaultValue={member?.job_description ?? ""} placeholder="المسؤوليات، ومعايير العمل، ومن يتابع معه" />
+      </Field>
+    </>
+  );
+}
+
+export function MemberForm({ member, onDone }: { member?: Member; onDone: () => void }) {
+  const { hub } = useApp();
+  if (member)
+    return (
+      <ActionForm
+        action={updateMember}
+        schema="memberEdit"
+        className="space-y-5"
+        onSuccess={(s) => {
+          toast(s.message ?? "تم الحفظ");
+          onDone();
+        }}
+      >
+        <input type="hidden" name="id" value={member.id} />
+        <Field name="name" label="اسم الموظف" required>
+          <Input name="name" defaultValue={member.name} autoComplete="off" />
+        </Field>
+        <JobFields member={member} />
+        <div className="sheet-footer">
+          <Submit className="btn btn-primary w-full">حفظ التعديلات</Submit>
+        </div>
+      </ActionForm>
+    );
   return (
     <ActionForm
       action={createMember}
@@ -26,6 +87,7 @@ export function MemberForm() {
       <Field name="email" label="البريد الإلكتروني" required hint="يدخل به الموظف، وتصله عليه التنبيهات.">
         <Input name="email" type="email" inputMode="email" autoComplete="off" dir="ltr" className="field-input text-right" placeholder="name@example.com" />
       </Field>
+      {hub && <JobFields />}
       <div className="sheet-footer">
         <Submit className="btn btn-primary w-full" pendingText="جارٍ إنشاء الحساب…">
           إنشاء الحساب

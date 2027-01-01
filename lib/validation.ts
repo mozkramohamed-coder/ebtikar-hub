@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { validDate } from "./format";
+import { REQUEST_TYPES, type RequestType } from "./requests";
+import { normUrl } from "./work";
 
 /** يحوّل الأرقام العربية/الفارسية إلى إنجليزية فقط */
 export function toLatinDigits(s: string): string {
@@ -120,6 +122,27 @@ export const changePasswordSchema = z
   .object({ current: z.string().min(1, "اكتب كلمة المرور الحالية"), password: PASSWORD, confirm: z.string() })
   .refine((v) => v.password === v.confirm, { path: ["confirm"], message: "كلمتا المرور غير متطابقتين" });
 
+const optEmail = z
+  .string()
+  .optional()
+  .transform((v) => (v ?? "").trim().toLowerCase())
+  .refine((v) => !v || (v.length <= 254 && z.string().email().safeParse(v).success), "اكتب بريدًا إلكترونيًا صحيحًا مثل name@example.com")
+  .transform((v) => v || null);
+
+const optUrl = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    if (!v?.trim()) return null;
+    const u = normUrl(v);
+    if (u) return u;
+    ctx.addIssue({ code: "custom", message: "الرابط غير صحيح. مثال: example.com" });
+    return z.NEVER;
+  });
+
+/** أعمدة 005_clients_strategy.sql: لا تُحفظ إلا إن أرسلها النموذج */
+export const CLIENT_EXTRA = ["kind", "contact_name", "email", "website", "address", "about", "pay_day"] as const;
+
 export const clientSchema = z
   .object({
     name: text("اسم العميل", 80),
@@ -138,6 +161,21 @@ export const clientSchema = z
     billing_type: z.enum(["piece", "monthly"], { error: "اختر نوع التعامل" }),
     monthly_fee: amount("قيمة الاشتراك الشهري", { required: false }),
     notes: optText("الملاحظات", 2000),
+    kind: z
+      .string()
+      .optional()
+      .transform((v) => (v === "company" || v === "person" ? v : null)),
+    contact_name: optText("اسم المسؤول", 80),
+    email: optEmail,
+    website: optUrl,
+    address: optText("العنوان", 200),
+    about: longText("النبذة", 2000),
+    pay_day: z
+      .string()
+      .optional()
+      .transform((v) => normDigits(v ?? ""))
+      .refine((v) => v === "" || (/^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 31), "اختر يومًا من ١ إلى ٣١")
+      .transform((v) => (v ? Number(v) : null)),
   })
   .refine((v) => v.billing_type !== "monthly" || v.monthly_fee > 0, { path: ["monthly_fee"], message: "اكتب قيمة الاشتراك الشهري" });
 
@@ -165,7 +203,22 @@ export const assignSchema = z.object({
 /** نموذج المهمة: بيانات المهمة ومعها الإسناد */
 export const taskFormSchema = taskSchema.extend(assignSchema.shape);
 
-export const memberSchema = z.object({ name: text("اسم الموظف", 80), email: EMAIL });
+const job = { title: optText("المسمى الوظيفي", 80), job_description: longText("الوصف الوظيفي", 4000) };
+export const memberSchema = z.object({ name: text("اسم الموظف", 80), email: EMAIL, ...job });
+export const memberEditSchema = z.object({ name: text("اسم الموظف", 80), ...job });
+
+/** طلب الموظف: الإجازة تحتاج تاريخًا، والسلفة تحتاج مبلغًا */
+export const requestSchema = z
+  .object({
+    type: z.string().refine((v): v is RequestType => Object.hasOwn(REQUEST_TYPES, v), "اختر نوع الطلب"),
+    details: longText("التفاصيل", 2000).refine((v) => !!v, "اكتب تفاصيل الطلب"),
+    date_from: date("تاريخ البداية"),
+    date_to: date("تاريخ النهاية"),
+    amount: amount("المبلغ", { required: false, max: 1_000_000 }),
+  })
+  .refine((v) => v.type !== "leave" || v.date_from, { path: ["date_from"], message: "حدّد أول يوم في الإجازة" })
+  .refine((v) => !v.date_from || !v.date_to || v.date_to >= v.date_from, { path: ["date_to"], message: "تاريخ النهاية قبل تاريخ البداية" })
+  .refine((v) => v.type !== "advance" || v.amount > 0, { path: ["amount"], message: "اكتب المبلغ المطلوب" });
 
 export const packageSchema = z.object({
   name: text("اسم الباقة", 120),
@@ -242,6 +295,8 @@ export const SCHEMAS = {
   task: taskFormSchema,
   assign: assignSchema,
   member: memberSchema,
+  memberEdit: memberEditSchema,
+  request: requestSchema,
   package: packageSchema,
   payment: paymentSchema,
   expense: expenseSchema,

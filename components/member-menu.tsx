@@ -1,6 +1,6 @@
 "use client";
 
-import { EllipsisVertical, KeyRound, ListChecks, Trash2, UserCheck, UserX } from "lucide-react";
+import { BriefcaseBusiness, EllipsisVertical, KeyRound, ListChecks, Trash2, UserCheck, UserX } from "lucide-react";
 import { deleteMember, resetMember, setMemberActive } from "@/app/team-actions";
 import type { Member } from "@/lib/types";
 import { openForm } from "./form-host";
@@ -10,7 +10,7 @@ import { toast } from "./toast";
 
 const OFFLINE = "تعذّر الاتصال. لم يتغير شيء.";
 
-export function MemberMenu({ m }: { m: Member }) {
+export function MemberMenu({ m, hub }: { m: Member; hub: boolean }) {
   const toggle = async () => {
     if (m.active && !(await confirm({ title: "إيقاف الحساب؟", text: `لن يستطيع ${m.name} الدخول أو رؤية مهامه حتى تعيد تفعيله. تبقى المهام والتسليمات كما هي.`, confirmLabel: "إيقاف" }))) return;
     const e = await setMemberActive(m.id, !m.active).catch(() => OFFLINE);
@@ -20,6 +20,7 @@ export function MemberMenu({ m }: { m: Member }) {
     <Menu
       label={`خيارات ${m.name}`}
       items={[
+        ...(hub ? [{ label: "البيانات والوصف الوظيفي", icon: BriefcaseBusiness, onSelect: () => openForm({ kind: "member", item: m }) }] : []),
         { label: "مهامه المفتوحة", icon: ListChecks, href: `/tasks?member=${m.id}` },
         {
           label: "كلمة مرور جديدة",

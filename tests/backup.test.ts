@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseBackup, SHEETS } from "../lib/backup.ts";
+import { pairTasks, parseBackup, SHEETS } from "../lib/backup.ts";
 import { buildXlsx, tableSheet } from "../lib/xlsx.ts";
 
 const col = (k: keyof typeof SHEETS, i: number, value: (r: string[]) => string | number, kind?: "money" | "date") => ({ header: SHEETS[k].headers[i] as string, value, kind });
@@ -37,4 +37,29 @@ test("ملف التصدير يُعاد استيراده كما هو (بيانا�
   assert.equal(r.payments[0].method, "instapay");
   assert.equal(r.payments[0].amount, 700);
   assert.equal(r.appointments[0].at, "2026-12-20 14:30");
+});
+
+test("تفاصيل العميل والاستراتيجية تُقرأ بأسماء الأعمدة، والملف القديم بدونها يعمل", async () => {
+  const h = SHEETS.clients.headers;
+  const read = async (sheets: Parameters<typeof buildXlsx>[0]) => {
+    const b = buildXlsx(sheets);
+    return parseBackup(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer);
+  };
+  const r = await read([
+    tableSheet(SHEETS.clients.name, "x", h.map((header, i) => ({ header, value: (row: string[]) => row[i] })), [["عميل تجريبي", "", "", "", "", "شركة", "31", "منى", "M@x.com", "x.com", "العنوان", "نبذة"]]),
+    tableSheet(SHEETS.strategies.name, "x", SHEETS.strategies.headers.map((header, i) => ({ header, value: (row: string[]) => row[i] })), [["عميل تجريبي", "الأهداف", "سطر\nثانٍ"], ["عميل تجريبي", "", "بلا عنوان"]]),
+  ]);
+  assert.deepEqual(r.clients[0].extra, { kind: "company", pay_day: 31, contact_name: "منى", email: "m@x.com", website: "https://x.com/", address: "العنوان", about: "نبذة" });
+  assert.deepEqual([...r.strategies], [["عميل تجريبي", [{ title: "الأهداف", body: "سطر\nثانٍ" }]]]);
+  // ترتيب مختلف وأسماء قديمة
+  const old = await read([tableSheet(SHEETS.clients.name, "x", ["الاسم", "الهاتف", "المجال", "شهري", "ملاحظات", "معاد الدفع", "النوع"].map((header, i) => ({ header, value: (row: string[]) => row[i] })), [["أ", "", "", "", "", "يوم ٥", "شخص"], ["ب", "", "", "", "", "99", ""]])]);
+  assert.deepEqual(old.clients.map((c) => c.extra), [{ kind: "person", pay_day: 5 }, {}]);
+});
+
+test("تحديث المهام المكررة: كل مهمة تُستخدم مرة، والمتطابقة أولًا", () => {
+  const db = [{ id: "1", status: "todo", price: "100" }, { id: "2", status: "done", price: "100" }];
+  const pair = (rows: { status: string; price: number }[]) => pairTasks(rows, db, () => "k", () => ["k"]).map(([r, t]) => `${r.status}:${t.id}`);
+  assert.deepEqual(pair([{ status: "done", price: 100 }, { status: "todo", price: 100 }]), ["done:2", "todo:1"]);
+  assert.deepEqual(pair([{ status: "done", price: 100 }, { status: "done", price: 100 }]), ["done:2", "done:1"]);
+  assert.equal(pair([{ status: "done", price: 100 }, { status: "done", price: 100 }, { status: "done", price: 100 }]).length, 2);
 });

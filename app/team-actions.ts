@@ -8,7 +8,8 @@ import { requireUser } from "@/lib/data";
 import { notifyLater } from "@/lib/notify";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { assignTask, isEmployee, tableMissing } from "@/lib/team";
-import { assignSchema, fieldErrors, formObject, memberSchema } from "@/lib/validation";
+import { REQUEST_TYPES, type RequestType } from "@/lib/requests";
+import { assignSchema, fieldErrors, formObject, memberEditSchema, memberSchema } from "@/lib/validation";
 import { BUCKET, DELIVERY_COLS, MAX_MEMBERS, type Delivery } from "@/lib/work";
 
 export interface Creds {
@@ -46,7 +47,7 @@ export async function createMember(_: ActionState & { creds?: Creds }, fd: FormD
   if (!p.success) return { ok: false, errors: fieldErrors(p.error), values };
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return { ok: false, message: KEY_MISSING, values };
   const { count, error: cErr } = await sb.from("members").select("id", { count: "exact", head: true });
-  if (cErr) return { ok: false, message: tableMissing(cErr) ? "شغّل ملف 004_team.sql في Supabase أولًا." : "تعذّر الاتصال بقاعدة البيانات. حاول مرة أخرى.", values };
+  if (cErr) return { ok: false, message: tableMissing(cErr) ? "شغّل ملف supabase/update.sql في Supabase أولًا." : "تعذّر الاتصال بقاعدة البيانات. حاول مرة أخرى.", values };
   if ((count ?? 0) >= MAX_MEMBERS) return { ok: false, message: "وصلت إلى الحد الأقصى لعدد الموظفين.", values };
 
   const password = tempPassword();
@@ -63,7 +64,7 @@ export async function createMember(_: ActionState & { creds?: Creds }, fd: FormD
     console.error("[team] create", error?.code, error?.message);
     return { ok: false, message: "تعذّر إنشاء الحساب. حاول مرة أخرى.", values };
   }
-  const ins = await db.from("members").insert({ id: data.user.id, owner_id: user.id, name: p.data.name, email: p.data.email });
+  const ins = await db.from("members").insert({ id: data.user.id, owner_id: user.id, name: p.data.name, email: p.data.email, ...(fd.has("title") ? { title: p.data.title, job_description: p.data.job_description } : {}) });
   if (ins.error) {
     console.error("[team] insert", ins.error.message);
     await db.auth.admin.deleteUser(data.user.id); // لا نترك حسابًا بلا فريق
@@ -82,6 +83,23 @@ export async function createMember(_: ActionState & { creds?: Creds }, fd: FormD
   });
   revalidatePath("/", "layout");
   return { ok: true, stamp: Date.now(), creds: { name: p.data.name, email: p.data.email, password } };
+}
+
+/** تعديل الاسم والمسمى والوصف الوظيفي. البريد هو حساب الدخول فلا يتغير من هنا. */
+export async function updateMember(_: ActionState, fd: FormData): Promise<ActionState> {
+  const values = formObject(fd);
+  const { user, member } = await ownMember(values.id);
+  if (!member) return { ok: false, message: "الموظف غير موجود أو حُذف.", values };
+  const p = memberEditSchema.safeParse(values);
+  if (!p.success) return { ok: false, errors: fieldErrors(p.error), values };
+  const db = supabaseAdmin();
+  const { data: old } = await db.from("members").select("title, job_description").eq("id", member.id).maybeSingle();
+  const { error } = await db.from("members").update(p.data).eq("id", member.id).eq("owner_id", user.id);
+  if (error) return { ok: false, message: "تعذّر الحفظ. حاول مرة أخرى.", values };
+  if (p.data.job_description && (old?.job_description !== p.data.job_description || old?.title !== p.data.title))
+    notifyLater({ userId: member.id, kind: "job", title: old?.job_description ? "حُدّث وصفك الوظيفي" : "أُضيف وصفك الوظيفي", body: p.data.title ? `المسمى: ${p.data.title}` : undefined, url: "/my/account" });
+  revalidatePath("/", "layout");
+  return { ok: true, message: "تم حفظ بيانات الموظف.", stamp: Date.now() };
 }
 
 /** كلمة مرور مؤقتة جديدة؛ تُنهي الجلسات المفتوحة ويختار الموظف كلمته عند الدخول */
@@ -111,6 +129,29 @@ export async function deleteMember(id: string): Promise<string | null> {
   const { error } = await supabaseAdmin().auth.admin.deleteUser(member.id);
   revalidatePath("/", "layout");
   return error ? "تعذّر حذف الموظف. حاول مرة أخرى." : null;
+}
+
+// ---------- طلبات الموظفين ----------
+export async function decideRequest(id: string, approve: boolean, reply: string): Promise<string | null> {
+  const { sb } = await requireOwner();
+  const text = z.string().trim().max(1000).safeParse(reply);
+  if (!text.success) return "الرد أطول من المسموح (١٠٠٠ حرف).";
+  // القراءة عبر RLS تثبت أن الطلب من موظف عند المستخدم نفسه
+  const { data: r } = await sb.from("member_requests").select("id, member_id, type").eq("id", uuid.parse(id)).maybeSingle();
+  if (!r) return "الطلب غير موجود.";
+  const { data, error } = await supabaseAdmin()
+    .from("member_requests")
+    .update({ status: approve ? "approved" : "rejected", reply: text.data || null, decided_at: new Date().toISOString() })
+    .eq("id", r.id)
+    .eq("status", "pending")
+    .select("id")
+    .maybeSingle();
+  if (error) return "تعذّر حفظ الرد. حاول مرة أخرى.";
+  revalidatePath("/", "layout");
+  if (!data) return "رُدّ على هذا الطلب أو ألغاه الموظف من قبل.";
+  const title = `${approve ? "ووفق على طلبك" : "لم يُوافَق على طلبك"}: ${REQUEST_TYPES[r.type as RequestType]}`;
+  notifyLater({ userId: r.member_id, kind: "request", title, body: text.data || undefined, url: "/my/requests", dedupeKey: `request:${r.id}`, email: { subject: title, cta: "عرض الطلب" } });
+  return null;
 }
 
 // ---------- إسناد المهام ومراجعة التسليم ----------

@@ -8,7 +8,7 @@ import { fmtDateFull, fmtNum, money } from "@/lib/format";
 import { duesText, waLink } from "@/lib/whatsapp";
 import { STATUS_LABELS } from "@/lib/constants";
 import { PrintButton } from "@/components/print-button";
-import { Empty, Logo, PageHeader } from "@/components/ui";
+import { ClientAvatar, Empty, Logo, PageHeader } from "@/components/ui";
 
 type P = { params: Promise<{ id: string }> };
 
@@ -63,7 +63,9 @@ export default async function InvoicePage({ params }: P) {
             </div>
             <Logo className="h-10 w-auto shrink-0 sm:h-12" />
           </header>
-          <div className="my-6">
+          <div className="my-6 flex items-center gap-4">
+            {c.logo_path && <ClientAvatar name={c.name} logo={c.logo_path} className="size-14" eager />}
+            <div className="min-w-0">
             <p className="text-sm text-ink-3">إلى</p>
             <p className="text-lg font-bold">{c.name}</p>
             {c.phone && (
@@ -71,6 +73,7 @@ export default async function InvoicePage({ params }: P) {
                 {c.phone}
               </p>
             )}
+            </div>
           </div>
           <table className="w-full">
             <thead className="bg-page">

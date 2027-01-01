@@ -27,3 +27,10 @@ export function missingFixed(expenses: Expense[], today: string): Pick<Expense, 
   }
   return [...out.values()];
 }
+
+/** هل اليوم هو يوم الدفع؟ يوم ٣١ في شهر أقصر يصبح آخر يوم فيه */
+export function isPayDay(payDay: number | null | undefined, today: string): boolean {
+  if (!payDay) return false;
+  const last = Number(monthEnd(monthOf(today)).slice(8));
+  return Math.min(payDay, last) === Number(today.slice(8));
+}

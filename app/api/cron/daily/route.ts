@@ -6,7 +6,8 @@ import { tableMissing } from "@/lib/team";
 import { addDays, cairoToIso, fmtTime, money, todayCairo } from "@/lib/format";
 import { count } from "@/lib/plural";
 import { fetchAll } from "@/lib/fetch-all";
-import type { Package, Payment, Task } from "@/lib/types";
+import { dueSubscriptions, isPayDay } from "@/lib/recurring";
+import type { Client, Package, Payment, Task } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -43,14 +44,18 @@ export async function GET(req: Request) {
   type Row = Record<string, unknown> & { id: string; owner_id: string };
   type Appt = { id: string; owner_id: string; title: string; starts_at: string };
   type Cl = { id: string; owner_id: string; name: string; billing_type: string; archived: boolean };
-  const [tasks, appts, clients, payments, packages] = await Promise.all([
+  type PayDay = { id: string; owner_id: string; pay_day: number; monthly_fee: number | null };
+  const [tasks, appts, clients, payments, packages, payDays] = await Promise.all([
     fetchAll<Row>((a, b) => db.from("tasks").select("owner_id, id, client_id, package_id, title, status, price, due_date, created_at").in("owner_id", ids).order("id").range(a, b)),
     fetchAll<Appt>((a, b) => db.from("appointments").select("owner_id, id, title, starts_at").in("owner_id", ids).gte("starts_at", dayStart).lt("starts_at", dayEnd).order("starts_at").order("id").range(a, b)),
     fetchAll<Cl>((a, b) => db.from("clients").select("owner_id, id, name, billing_type, archived").in("owner_id", ids).order("id").range(a, b)),
     fetchAll<Row>((a, b) => db.from("payments").select("owner_id, id, client_id, task_id, package_id, amount, created_at").in("owner_id", ids).order("id").range(a, b)),
     fetchAll<Row>((a, b) => db.from("packages").select("owner_id, id, client_id, price, status, created_at").in("owner_id", ids).order("id").range(a, b)),
+    // العمود من 005_clients_strategy.sql؛ قبل تشغيله لا توجد أيام دفع
+    fetchAll<PayDay>((a, b) => db.from("clients").select("owner_id, id, pay_day, monthly_fee").in("owner_id", ids).eq("archived", false).not("pay_day", "is", null).order("id").range(a, b)).catch(() => [] as PayDay[]),
   ]);
   const T = group(tasks), A = group(appts), C = group(clients), P = group(payments), K = group(packages);
+  const D = group(payDays.filter((c) => isPayDay(c.pay_day, today)));
   const firstOfMonth = today.endsWith("-01");
   let sent = 0;
 
@@ -65,12 +70,16 @@ export async function GET(req: Request) {
       const pays = (P.get(p.id) ?? []).map((x) => ({ ...x, amount: Number(x.amount) })) as unknown as Payment[];
       const pkgs = (K.get(p.id) ?? []).map((x) => ({ ...x, price: Number(x.price) })) as unknown as Package[];
       let owed = 0;
-      for (const c of cl)
-        owed += clientLedger(
+      const remains = new Map<string, number>();
+      for (const c of cl) {
+        const r = clientLedger(
           ts.filter((t) => t.client_id === c.id),
           pays.filter((x) => x.client_id === c.id),
           pkgs.filter((x) => x.client_id === c.id),
         ).remaining;
+        remains.set(c.id, r);
+        owed += r;
+      }
 
       const parts = [
         overdue.length && count(overdue.length, "overdue"),
@@ -97,6 +106,29 @@ export async function GET(req: Request) {
             lines: owed > 0 ? [{ label: "إجمالي المستحقات على العملاء", value: money(owed) }] : undefined,
             cta: "افتح المهام",
           },
+        });
+        if (r.created) sent++;
+      }
+
+      // يوم الدفع: من عليه مبلغ، أو من لم يُسجَّل اشتراك هذا الشهر له بعد
+      const payers = (D.get(p.id) ?? []).flatMap((x) => {
+        const c = cl.find((y) => y.id === x.id);
+        if (!c) return [];
+        const sub = dueSubscriptions([{ ...c, monthly_fee: Number(x.monthly_fee) } as unknown as Client], pkgs, today).length ? Number(x.monthly_fee) : 0;
+        const amount = (remains.get(x.id) ?? 0) + sub;
+        return amount > 0 ? [{ id: x.id, name: c.name, amount }] : [];
+      });
+      if (payers.length) {
+        const one = payers.length === 1;
+        const title = one ? `موعد دفع ${payers[0].name} اليوم` : `موعد دفع ${count(payers.length, "client")} اليوم`;
+        const r = await notify({
+          userId: p.id,
+          kind: "payday",
+          title,
+          body: one ? `المطلوب ${money(payers[0].amount)}` : payers.slice(0, 5).map((x) => `${x.name}: ${money(x.amount)}`).join("، "),
+          url: one ? `/clients/${payers[0].id}` : "/clients?show=owes",
+          dedupeKey: `payday:${today}`,
+          email: { subject: title, intro: "حان موعد الدفع المتفق عليه:", lines: payers.slice(0, 20).map((x) => ({ label: x.name, value: money(x.amount) })), cta: one ? "افتح ملف العميل" : "افتح العملاء" },
         });
         if (r.created) sent++;
       }

@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { after } from "next/server";
-import { ArrowRight, CalendarClock, CheckCircle2 } from "lucide-react";
+import { ArrowRight, CalendarClock, CheckCircle2, ChevronLeft, Target } from "lucide-react";
 import { STATUS_COLORS, STATUS_LABELS, typeLabel } from "@/lib/constants";
-import { myTask, requireEmployee } from "@/lib/employee";
+import { myStrategies, myTask, requireEmployee } from "@/lib/employee";
 import { diffDays, fmtDate, fmtDateFull, fmtNum, toCairoDate, todayCairo } from "@/lib/format";
 import { count } from "@/lib/plural";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -25,6 +25,7 @@ function dueText(due: string, today: string): [string, string] {
 export default async function MyTaskPage({ params }: { params: Promise<{ id: string }> }) {
   const [me, t] = await Promise.all([requireEmployee(), params.then((p) => myTask(p.id))]);
   if (!t) notFound();
+  const strategy = t.clientId ? (await myStrategies()).some((s) => s.client_id === t.clientId) : false;
   if (!t.seen) after(async () => void (await supabaseAdmin().from("task_assignments").update({ seen_at: new Date().toISOString() }).eq("task_id", t.id).eq("member_id", me.id).is("seen_at", null)));
   const done = t.status === "done";
   const due = t.due_date && !done && t.status !== "review" ? dueText(t.due_date, todayCairo()) : null;
@@ -63,6 +64,13 @@ export default async function MyTaskPage({ params }: { params: Promise<{ id: str
             <h2 className="mb-1 font-bold">المطلوب</h2>
             {t.brief ? <RichText text={t.brief} className="text-ink-2" /> : <p className="text-sm text-ink-3">لا توجد تعليمات مكتوبة. اسأل صاحب العمل إن احتجت إلى تفاصيل.</p>}
           </div>
+          {strategy && (
+            <Link href={`/my/clients/${t.clientId}`} className="flex items-center gap-3 p-4 transition-colors hover:bg-page/70 sm:px-5">
+              <Target className="size-6 shrink-0 text-b-600" aria-hidden />
+              <span className="min-w-0 flex-1 font-semibold">استراتيجية {t.client}</span>
+              <ChevronLeft className="size-[18px] shrink-0 text-ink-3" aria-hidden />
+            </Link>
+          )}
         </section>
 
         {done ? (

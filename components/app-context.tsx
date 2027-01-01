@@ -24,8 +24,10 @@ export interface AppOpts {
   /** الموظفون؛ الموقوف hidden */
   team: Opt[];
   today: string;
+  /** ملف 005_clients_strategy.sql شُغّل، فتظهر الحقول الجديدة */
+  hub: boolean;
 }
 
-const Ctx = createContext<AppOpts>({ clients: [], packages: [], types: [], dues: [], team: [], today: "" });
+const Ctx = createContext<AppOpts>({ clients: [], packages: [], types: [], dues: [], team: [], today: "", hub: false });
 export const AppProvider = ({ value, children }: { value: AppOpts; children: ReactNode }) => <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 export const useApp = () => useContext(Ctx);

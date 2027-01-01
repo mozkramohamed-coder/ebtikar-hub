@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { requireUser } from "./data";
 import { isEmployee } from "./team";
 import { supabaseAdmin } from "./supabase/admin";
+import { REQUEST_COLS, type MemberRequest } from "./requests";
+import { hasStrategy, type Strategy } from "./strategy";
 import { DELIVERY_COLS, type Delivery } from "./work";
 import type { TaskStatus } from "./types";
 
@@ -35,8 +37,8 @@ export interface MyTask {
 }
 
 // الأعمدة بالاسم: السعر والساعات والملاحظات الداخلية لا تخرج من هنا أبدًا.
-const TASK = "title, type, status, due_date, completed_at, clients(name)";
-type Row = { title: string; type: string; status: TaskStatus; due_date: string | null; completed_at: string | null; clients: { name: string } | null };
+const TASK = "client_id, title, type, status, due_date, completed_at, clients(name)";
+type Row = { client_id: string; title: string; type: string; status: TaskStatus; due_date: string | null; completed_at: string | null; clients: { name: string } | null };
 const shape = (id: string, t: Row, showClient: boolean, last?: { feedback_at: string | null }): MyTask => ({
   id,
   title: t.title,
@@ -66,7 +68,7 @@ export async function myTasks(done: boolean, limit: number): Promise<{ list: MyT
 }
 
 /** مهمة واحدة مسندة للموظف الحالي، أو null */
-export async function myTask(id: string): Promise<(MyTask & { brief: string | null; seen: boolean; deliveries: Delivery[] }) | null> {
+export async function myTask(id: string): Promise<(MyTask & { brief: string | null; seen: boolean; clientId: string | null; deliveries: Delivery[] }) | null> {
   const me = await requireEmployee();
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const db = supabaseAdmin();
@@ -78,5 +80,57 @@ export async function myTask(id: string): Promise<(MyTask & { brief: string | nu
   if (a.error || d.error) throw a.error ?? d.error;
   if (!a.data) return null;
   const deliveries = (d.data ?? []) as Delivery[];
-  return { ...shape(id, a.data.tasks as unknown as Row, a.data.show_client, deliveries[0]), brief: a.data.brief, seen: !!a.data.seen_at, deliveries };
+  const t = a.data.tasks as unknown as Row;
+  return { ...shape(id, t, a.data.show_client, deliveries[0]), brief: a.data.brief, seen: !!a.data.seen_at, clientId: a.data.show_client ? t.client_id : null, deliveries };
+}
+
+// ---------- الوصف الوظيفي والاستراتيجيات والطلبات ----------
+// هذه الجداول من 005_clients_strategy.sql؛ قبل تشغيله ترجع فارغة ولا يتوقف قسم الموظف.
+export async function myJob(): Promise<{ title: string | null; job_description: string | null }> {
+  const me = await requireEmployee();
+  const { data } = await supabaseAdmin().from("members").select("title, job_description").eq("id", me.id).maybeSingle();
+  return { title: data?.title ?? null, job_description: data?.job_description ?? null };
+}
+
+export interface MyStrategy {
+  client_id: string;
+  name: string;
+  field: string | null;
+  logo_path: string | null;
+  strategy: Strategy;
+}
+/** الاستراتيجيات التي سمح صاحب النشاط لهذا الموظف برؤيتها. لا هاتف ولا أرقام مالية. */
+export const myStrategies = cache(async (): Promise<MyStrategy[]> => {
+  const me = await requireEmployee();
+  const { data } = await supabaseAdmin()
+    .from("strategy_viewers")
+    .select("client_id, clients!inner(name, field, logo_path, archived, client_strategies(sections, files, updated_at))")
+    .eq("member_id", me.id)
+    .eq("owner_id", me.ownerId)
+    .eq("clients.archived", false);
+  return (data ?? [])
+    .map((r) => {
+      const c = r.clients as unknown as { name: string; field: string | null; logo_path: string | null; client_strategies: Strategy | null };
+      return { client_id: r.client_id as string, name: c.name, field: c.field, logo_path: c.logo_path, strategy: c.client_strategies! };
+    })
+    .filter((x) => hasStrategy(x.strategy))
+    .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+});
+
+/** ما يظهر في قائمة الموظف: قسم العملاء عند وجود استراتيجية متاحة، والطلبات بعد تشغيل ملف التحديث */
+export async function myMenu(): Promise<{ clients: boolean; requests: boolean }> {
+  const me = await requireEmployee();
+  const db = supabaseAdmin();
+  const [v, r] = await Promise.all([
+    db.from("strategy_viewers").select("client_id, clients!inner(archived, client_strategies!inner(client_id))", { count: "exact", head: true }).eq("member_id", me.id).eq("owner_id", me.ownerId).eq("clients.archived", false),
+    db.from("member_requests").select("id", { count: "exact", head: true }).eq("member_id", me.id),
+  ]);
+  return { clients: !v.error && (v.count ?? 0) > 0, requests: !r.error && r.count !== null };
+}
+
+/** null: جدول الطلبات غير موجود بعد */
+export async function myRequests(limit: number): Promise<{ list: MemberRequest[]; total: number } | null> {
+  const me = await requireEmployee();
+  const { data, error, count } = await supabaseAdmin().from("member_requests").select(REQUEST_COLS, { count: "exact" }).eq("member_id", me.id).order("created_at", { ascending: false }).limit(limit);
+  return error ? null : { list: (data ?? []) as unknown as MemberRequest[], total: count ?? 0 };
 }

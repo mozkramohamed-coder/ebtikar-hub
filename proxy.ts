@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 /** صفحات متاحة بدون تسجيل دخول */
-const PUBLIC = ["/login", "/register", "/forgot", "/verify", "/auth", "/terms", "/privacy", "/api/cron"];
+const PUBLIC = ["/login", "/register", "/forgot", "/verify", "/auth", "/terms", "/privacy", "/api/cron", "/c"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -51,7 +51,7 @@ export async function proxy(request: NextRequest) {
     const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
     const needsMfa = aal?.nextLevel === "aal2" && aal.currentLevel !== "aal2";
     if (needsMfa && isApi) return NextResponse.json({ error: "أكمل التحقق بخطوتين أولًا." }, { status: 403 });
-    if (needsMfa && path !== "/mfa" && !path.startsWith("/auth")) return redirect("/mfa");
+    if (needsMfa && path !== "/mfa" && !path.startsWith("/auth") && !path.startsWith("/c/")) return redirect("/mfa");
     if (!needsMfa && isEmployee) {
       // حساب الموظف: قسمه فقط. الدور في app_metadata، ولا يستطيع المستخدم تعديله.
       if (isApi) return path.startsWith("/api/push/") ? response : NextResponse.json({ error: "غير مسموح." }, { status: 403 });

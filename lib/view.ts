@@ -24,5 +24,6 @@ export function appOpts(d: Data): AppOpts {
     dues,
     team: (d.team ?? []).map((m) => ({ id: m.id, name: m.name, hidden: !m.active || undefined })),
     today: d.today,
+    hub: d.hub,
   };
 }

@@ -13,11 +13,13 @@ import { Toaster } from "@/components/toast";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // الطلبان مستقلان فيُرسلان معًا
-  const [d, { count }] = await Promise.all([
+  const [d, { count }, requests] = await Promise.all([
     getData(),
     supabaseServer().then((sb) => sb.from("notifications").select("id", { count: "exact", head: true }).is("read_at", null)),
+    // قبل تشغيل 005_clients_strategy.sql يرجع خطأ فيكون العدد صفرًا
+    supabaseServer().then((sb) => sb.from("member_requests").select("id", { count: "exact", head: true }).eq("status", "pending")),
   ]);
-  const me = { name: d.displayName, email: d.user.email, counts: { open: d.tasks.filter((t) => t.status !== "done").length, unread: count ?? 0 } };
+  const me = { name: d.displayName, email: d.user.email, counts: { open: d.tasks.filter((t) => t.status !== "done").length, unread: count ?? 0, requests: requests.count ?? 0 } };
   return (
     <AppProvider value={appOpts(d)}>
       <a href="#main" className="sr-only z-[80] rounded-lg bg-navy px-4 py-2 text-white focus:not-sr-only focus:fixed focus:start-4 focus:top-4">

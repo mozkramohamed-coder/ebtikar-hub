@@ -23,6 +23,8 @@ export interface Data {
   ledgers: Map<string, Ledger>;
   /** null: جداول الفريق غير موجودة بعد (004_team.sql لم يُشغَّل) */
   team: Member[] | null;
+  /** أعمدة 005_clients_strategy.sql موجودة: الشعارات والتفاصيل والاستراتيجية وطلبات الموظفين */
+  hub: boolean;
 }
 
 const num = <T extends object>(rows: T[] | null, keys: (keyof T)[]): T[] =>
@@ -42,6 +44,20 @@ const byClient = <T extends { client_id: string }>(rows: T[]) => {
   return m;
 };
 
+const CLIENT_COLS = "id, name, phone, field, billing_type, monthly_fee, notes, archived, created_at";
+const CLIENT_COLS_HUB = `${CLIENT_COLS}, kind, contact_name, email, website, address, about, pay_day, logo_path`;
+const MEMBER_COLS = "id, name, email, active, created_at";
+
+/** يقرأ بالأعمدة الجديدة، وإن لم يُشغَّل ملف التحديث بعد فبالأعمدة القديمة حتى لا تتوقف المنصة */
+async function withNew<T>(full: () => Promise<T[]>, base: () => Promise<T[]>): Promise<{ rows: T[]; full: boolean }> {
+  try {
+    return { rows: await full(), full: true };
+  } catch (e) {
+    if (!/does not exist/.test((e as Error).message)) throw e;
+    return { rows: await base(), full: false };
+  }
+}
+
 /** المستخدم الحالي أو تحويل لصفحة الدخول */
 export const requireUser = cache(async () => {
   const sb = await supabaseServer();
@@ -59,16 +75,18 @@ export const requireUser = cache(async () => {
 async function loadData(): Promise<Data> {
   const { sb, user } = await requireUser();
   if (isEmployee(user)) redirect("/my");
-  const [profile, clients, tasks, packages, payments, expenses, appointments, team, assigned] = await Promise.all([
+  const clientRows = (cols: string) => () => fetchAll<Client>((a, b) => sb.from("clients").select(cols).order("name").order("id").range(a, b) as unknown as PromiseLike<{ data: Client[] | null; error: { message: string } | null }>);
+  const memberRows = (cols: string) => () => fetchAll<Member>((a, b) => sb.from("members").select(cols).order("name").order("id").range(a, b) as unknown as PromiseLike<{ data: Member[] | null; error: { message: string } | null }>);
+  const [profile, { rows: clients, full: hub }, tasks, packages, payments, expenses, appointments, team, assigned] = await Promise.all([
     sb.from("profiles").select("id, display_name, business_name, monthly_goal").eq("id", user.id).maybeSingle(),
-    fetchAll<Client>((a, b) => sb.from("clients").select("id, name, phone, field, billing_type, monthly_fee, notes, archived, created_at").order("name").order("id").range(a, b)),
+    withNew(clientRows(CLIENT_COLS_HUB), clientRows(CLIENT_COLS)),
     fetchAll<Task>((a, b) => sb.from("tasks").select("id, client_id, package_id, title, type, status, price, hours, due_date, notes, created_at, completed_at").order("created_at", { ascending: false }).order("id").range(a, b)),
     fetchAll<Package>((a, b) => sb.from("packages").select("id, client_id, name, price, status, created_at, completed_at").order("created_at", { ascending: false }).order("id").range(a, b)),
     fetchAll<Payment>((a, b) => sb.from("payments").select("id, client_id, task_id, package_id, amount, method, paid_at, note, created_at").order("paid_at", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)),
     fetchAll<Expense>((a, b) => sb.from("expenses").select("id, title, category, amount, monthly, spent_at, created_at").order("spent_at", { ascending: false }).order("created_at", { ascending: false }).order("id").range(a, b)),
     fetchAll<Appointment>((a, b) => sb.from("appointments").select("id, client_id, title, starts_at, notes, created_at").order("starts_at").order("id").range(a, b)),
     // الفريق ميزة إضافية: تعذّر قراءته لا يوقف المنصة
-    fetchAll<Member>((a, b) => sb.from("members").select("id, name, email, active, created_at").order("name").order("id").range(a, b)).catch(() => null),
+    withNew(memberRows(`${MEMBER_COLS}, title, job_description`), memberRows(MEMBER_COLS)).then((r) => r.rows, () => null),
     fetchAll<Omit<Assignment, "name"> & { task_id: string }>((a, b) => sb.from("task_assignments").select("task_id, member_id, brief, show_client").order("task_id").range(a, b)).catch(() => []),
   ]);
 
@@ -100,6 +118,7 @@ async function loadData(): Promise<Data> {
     appointments,
     ledgers,
     team,
+    hub,
   };
 }
 

@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { TrendingDown, TrendingUp, type LucideIcon } from "lucide-react";
 import { fmtNum } from "@/lib/format";
+import { logoUrl } from "@/lib/logo";
 
 export function Logo({ white = false, className = "h-9 w-auto" }: { white?: boolean; className?: string }) {
   // eslint-disable-next-line @next/next/no-img-element
@@ -140,6 +141,16 @@ export function Avatar({ name, className = "size-9" }: { name: string; className
     <span className={`grid shrink-0 place-items-center rounded-full text-sm font-bold ${hues[h % hues.length]} ${className}`} aria-hidden>
       {name.trim().slice(0, 1).toUpperCase()}
     </span>
+  );
+}
+
+/** شعار العميل إن وُجد، وإلا الحرف الأول من اسمه. المقاس محجوز فلا تقفز الصفحة عند التحميل. */
+export function ClientAvatar({ name, logo, className = "size-9", eager = false }: { name: string; logo?: string | null; className?: string; eager?: boolean }) {
+  const src = logoUrl(logo);
+  if (!src) return <Avatar name={name} className={className} />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt="" width={56} height={56} loading={eager ? "eager" : "lazy"} decoding="async" className={`shrink-0 rounded-xl border border-line bg-white object-contain p-1 ${className}`} />
   );
 }
 
